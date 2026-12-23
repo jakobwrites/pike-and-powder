@@ -1,0 +1,2052 @@
+<!DOCTYPE html>
+<html lang="en" class="oled">
+<!--
+  Pike & Powder  v1.3.1
+  Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
+  When releasing: update VERSION in the script, the version meta tag, this list and the file name.
+
+  1.3.1  2026-12-23  Fixed: peeked puzzle wins no longer show gold stars, Take the king setup panel won't clip on narrow
+                     screens, and 10-level stars are tracked separately per move count.
+  1.3.0  2026-12-23  Take the king: choose 1 to 4 moves per turn. OLED black is the default background.
+  1.2.0  2026-12-23  OLED black background option.
+  1.1.0  2026-12-23  One set of terrain and pike rules in every mode. Pike cover now depends on where the attack comes from.
+                     Fixed: a shell killing both kings counted as a win, levels with no way across, duplicate imports, stale
+                     solver results, level 1 "bests", reload ring shape, danger marker on the wrong square. Faster puzzle
+                     checks. Every puzzle can show a plan that works.
+  1.0.0  2026-12-23  First public release. Share codes for levels made in Create.
+  0.8.0  2026-12-23  10 puzzles, all plan and watch, with rivers, bridges, walls and gates. Random puzzles, checked to be
+                     solvable. 10 Take the king levels beside the random run. Create: build and save your own levels.
+  0.7.0  2026-12-23  3 test puzzles in a new style: powder kegs, shells timed in advance, no tapping during the
+                     fight, and trails from your last try.
+  0.6.0  2026-12-23  Take the king is now an endless run: random boards, gold, recruits, upgrades, autosave. Units can
+                     move and then attack in the same turn. Named battles removed.
+  0.5.1  2026-12-23  Take the king: Easy, Normal and Hard enemies, a starter battle, markers on squares the enemy can hit.
+  0.5.0  2026-12-22  Take the king is now a turn-based board with chess-style moves. Hills, bogs, flanking, pike and
+                     brute rules, smoke, rally, hold/charge and enemy arrows in the base game. 6 puzzles. Riders.
+  0.4.0  2026-12-22  Tactics mode: 2 battles, 2 puzzles, stars, undo. Version IDs.
+  0.3.0  2026-12-22  Renamed from Line Tap to Pike & Powder.
+  0.2.0  2026-12-22  Rebuilt interface, sound, autosave, best levels, bug fixes.
+  0.1.0              Original Line Tap.
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" id="chrome" content="#000000">
+<meta name="version" content="1.3.1">
+<meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23211e2b'/%3E%3Cpath d='M12 2L15.500 9.500H8.500Z' fill='%23f0b8c8'/%3E%3Cpath d='M12 9V21.500M8.500 13H15.500' stroke='%23f0b8c8' stroke-width='2.400' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Pike &amp; Powder</title>
+<style>
+  :root {
+    --you: #f0b8c8; --on-you: #17131c; --them: #9ad7c4;
+    --bg: #16141d; --panel: #211e2b; --raise: #302b3d; --raise-2: #3c364c; --well: #16141d;
+    --ink: #f6f2f8; --dim: #b0a8bd; --coin: #f2c56a; --bad: #ff6b62;
+    color-scheme: dark;
+  }
+  /* True black for OLED screens: black pixels are switched off. */
+  :root.oled { --bg: #000; --panel: #000; --raise: #1d1a26; --raise-2: #373146; --well: #0d0c12; }
+  .oled #stage { background: #000; } .oled #sheet { box-shadow: inset 0 0 0 1px #2c2738; } .oled #stage::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #2c2738; pointer-events: none; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--ink); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; justify-content: center; user-select: none; -webkit-user-select: none; }
+  button, input { font: inherit; color: inherit; }
+  svg { display: block; }
+  [hidden] { display: none !important; }
+
+  #app {
+    position: relative; width: min(100%, 520px); height: 100vh; height: 100dvh;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  header { position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: 14px; min-height: 44px; padding-left: 6px; }
+  #title { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+  #gold { display: flex; align-items: center; gap: 6px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--coin); }
+  .coin { width: 12px; height: 12px; border-radius: 50%; background: var(--coin); box-shadow: inset 0 0 0 2.5px #b98a34; flex: none; }
+  header .tools { margin-left: auto; display: flex; gap: 6px; }
+  .icon { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background: transparent; }
+  .icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  #stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: 18px; overflow: hidden; background: #1b1823; }
+  #field { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #side { flex: none; min-height: 172px; display: flex; flex-direction: column; }
+  #side.tall, #side.tall #panel { min-height: 276px; }
+  #panel { flex: 1 0 auto; min-height: 172px; padding: 4px 2px 0; display: flex; flex-direction: column; gap: 8px; }
+  #panel > .push { margin-top: auto; }
+
+  button {
+    appearance: none; border: 0; border-radius: 12px; background: var(--raise); min-height: 44px; padding: 8px 12px;
+    font-weight: 650; line-height: 1.15; cursor: pointer; touch-action: manipulation;
+    transition: transform .09s ease, background-color .15s ease, opacity .15s ease;
+  }
+  @media (hover: hover) { button:hover:not(:disabled) { background: var(--raise-2); } button.primary:hover:not(:disabled) { background: var(--you); filter: brightness(1.08); } }
+  button:active:not(:disabled) { transform: scale(.96); }
+  button:disabled { opacity: .42; cursor: default; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button.primary { background: var(--you); color: var(--on-you); min-height: 52px; font-size: 17px; font-weight: 800; width: 100%; }
+  button.quiet { background: transparent; color: var(--dim); width: 100%; }
+
+  .glyph { width: 22px; height: 22px; }
+  .glyph .f { fill: currentColor; } .glyph .s { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .emoji { font-size: 19px; line-height: 22px; height: 22px; }
+
+  .role { margin: 0; min-height: 20px; color: var(--dim); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .role b { color: var(--ink); }
+  .chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .chips button { position: relative; display: grid; justify-items: center; gap: 3px; padding: 8px 2px 6px; font-size: 12px; }
+  .chips button.on { background: var(--you); color: var(--on-you); }
+  .chips .count { position: absolute; top: 4px; right: 7px; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 6px; }
+  .row > button { flex: 1; }
+  .row > .primary { flex: 1.7; }
+
+  .force { display: grid; gap: 8px; align-items: center; font-size: 13.5px; }
+  .force b { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; border-radius: 99px; background: var(--raise); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; border-radius: 99px; transform-origin: left; }
+  #cool { position: relative; height: 58px; border-radius: 16px; background: var(--raise); overflow: hidden; display: grid; place-items: center; }
+  #cool i { position: absolute; inset: 0; transform-origin: left; background: var(--you); opacity: .32; }
+  #cool span { position: relative; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #cool.ready i { opacity: 1; } #cool.ready { color: var(--on-you); }
+  #cool.deny i { background: var(--bad); opacity: .55; } #cool.deny { color: var(--ink); }
+
+  #scrim { position: absolute; inset: 0; background: rgba(14,12,19,.62); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 1; }
+  #scrim.show { opacity: 1; pointer-events: auto; }
+  #sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-height: calc(100% - 52px);
+    display: flex; flex-direction: column; background: var(--panel); border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom); animation: rise .26s cubic-bezier(.2,.8,.3,1);
+  }
+  #sheet[hidden] { display: none; }
+  @keyframes rise { from { transform: translateY(32px); opacity: 0; } }
+  .body { overflow-y: auto; min-height: 0; padding: 20px 16px 10px; display: grid; gap: 16px; }
+  .foot { flex: none; padding: 8px 16px 16px; display: grid; gap: 4px; }
+  #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  h2 { margin: 0; font-size: 28px; line-height: 1.1; font-weight: 850; letter-spacing: -0.03em; text-wrap: balance; }
+  h3 { margin: 0; font-size: 15px; font-weight: 750; }
+  p { margin: 0; color: var(--dim); text-wrap: pretty; }
+  .stack { display: grid; gap: 6px; } .stack.lg { gap: 8px; }
+  .between { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .money { color: var(--coin); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; background: var(--well); border-radius: 13px; padding: 3px; }
+  .seg button { background: transparent; border-radius: 10px; min-height: 40px; padding: 4px; white-space: nowrap; font-size: 13.5px; color: var(--dim); }
+  .seg button.on { background: var(--raise-2); color: var(--ink); }
+  .seg.three { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+
+  .foes { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--them); font-weight: 750; }
+  .foes span { display: flex; align-items: center; gap: 6px; }
+  .foes .glyph { width: 19px; height: 19px; }
+  .ups { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .ups button { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; text-align: left; padding: 10px 12px; }
+  .ups small { grid-column: 1 / -1; color: var(--dim); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .unit { display: grid; grid-template-columns: 40px 1fr auto; gap: 10px; align-items: center; min-height: 48px; }
+  .unit .disc { width: 40px; height: 40px; border-radius: 50%; background: var(--you); color: var(--on-you); display: grid; place-items: center; }
+  .unit small { display: block; color: var(--dim); font-size: 12.5px; line-height: 1.25; }
+  .unit .buy { min-width: 74px; font-variant-numeric: tabular-nums; }
+  .unit .acts { display: flex; gap: 5px; }
+  .own { color: var(--dim); font-weight: 600; margin-left: 4px; }
+
+  .sw { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .sw button { padding: 0; min-height: 44px; overflow: hidden; background: linear-gradient(115deg, var(--a) 50%, var(--b) 50%) !important; }
+  .sw button.on { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .pick label { display: flex; align-items: center; justify-content: space-between; background: var(--raise); border-radius: 12px; padding: 4px 6px 4px 12px; min-height: 44px; font-weight: 650; }
+  .pick input { width: 42px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .role.wrap { white-space: normal; min-height: 37px; }
+  .orders { display: flex; align-items: center; gap: 6px; }
+  .orders .pips { display: flex; gap: 5px; align-items: center; margin-right: auto; font-size: 13.5px; font-weight: 650; padding-left: 2px; }
+  .pips i { width: 11px; height: 11px; border-radius: 50%; background: var(--you); } .pips i.used { background: var(--raise-2); }
+  .orders button { white-space: nowrap; } .orders button.on { background: var(--you); color: var(--on-you); }
+  .ver { text-align: center; font-size: 12.5px; padding-top: 4px; font-variant-numeric: tabular-nums; }
+  .warn { color: var(--bad) !important; }
+  button.calm { min-height: 52px; font-size: 17px; font-weight: 800; }
+  .force { grid-template-columns: auto 1fr 1fr auto; } .force .flip { transform: scaleX(-1); }
+  .rules { display: grid; gap: 10px; } .rules div { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: start; color: var(--dim); } .rules b { color: var(--ink); }
+  .rules .glyph, .rules .emoji { color: var(--you); width: 26px; height: 26px; } .rules canvas { width: 34px; height: 26px; border-radius: 6px; }
+  .time { display: flex; align-items: center; gap: 10px; } .time button { flex: none; width: 48px; font-size: 20px; padding: 0; } .time input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: var(--you); }
+  .time b { font-variant-numeric: tabular-nums; }
+  #clock { height: 58px; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 850; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .chips.n3 { grid-template-columns: repeat(3, 1fr); } .chips.n4 { grid-template-columns: repeat(4, 1fr); } .chips.n6 { grid-template-columns: repeat(6, 1fr); }
+  .steps { display: grid; gap: 5px; } .steps.n5 { grid-template-columns: repeat(5, 1fr); } .steps.n6 { grid-template-columns: repeat(6, 1fr); }
+  .steps div { display: grid; gap: 4px; min-width: 0; } .steps button { padding: 5px 0; font-size: 11.5px; } .steps button:first-child { display: grid; justify-items: center; gap: 1px; } .steps b { font-size: 16px; font-variant-numeric: tabular-nums; } .steps button:last-child { font-size: 19px; min-height: 40px; }
+  .name { width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--well); box-shadow: inset 0 0 0 2px var(--raise-2); padding: 0 14px; font-size: 16px; font-weight: 650; user-select: text; -webkit-user-select: text; } .name::placeholder { color: var(--dim); font-weight: 500; }
+  .code { font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 12px 14px; resize: none; word-break: break-all; display: block; }
+  .addrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  .warnb { background: var(--bad) !important; color: #1b1013; }
+  .kinds { display: grid; gap: 6px; } .kinds button, .mine button:first-child { display: grid; grid-template-columns: 30px 1fr; gap: 1px 10px; align-items: center; text-align: left; padding: 10px 14px; } .kinds svg, .kinds .emoji, .mine svg, .mine .emoji { grid-row: 1 / 3; color: var(--you); width: 26px; height: 26px; }
+  .kinds small, .mine small { color: var(--dim); font-size: 12.5px; font-weight: 500; } .mine { display: grid; gap: 6px; } .mine div { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; } .mine button:not(:first-child) { padding: 8px 10px; font-size: 13.5px; } .mine span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mine button:first-child { min-width: 0; }
+  .battles { display: grid; gap: 6px; }
+  .battles button { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; text-align: left; align-items: center; padding: 9px 14px; }
+  .battles small { color: var(--dim); font-size: 12.5px; font-weight: 500; grid-column: 1; } .battles .stars { grid-row: 1 / 3; grid-column: 2; }
+  .stars { color: var(--coin); letter-spacing: 2px; font-size: 17px; } .stars .no { color: #6a6178; }
+  .goals { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-weight: 650; } .goals li { display: flex; gap: 10px; align-items: center; } .goals .miss { color: var(--dim); font-weight: 500; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+  .stats dt { color: var(--dim); font-size: 13px; } .stats dd { margin: 0; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  @media (min-width: 820px), (orientation: landscape) and (max-height: 520px) {
+    #app { width: auto; display: grid; grid-template-columns: auto clamp(300px, 34vw, 380px); grid-template-rows: auto 1fr; gap: 8px 16px; padding: 14px; }
+    #stage { grid-row: 1 / 3; grid-column: 1; height: calc(100dvh - 28px); width: min(calc((100dvh - 28px) * .72), calc(100vw - 360px)); min-width: 220px; }
+    header { grid-column: 2; }
+    #side { grid-column: 2; position: relative; height: auto; min-height: 0; }
+    #panel { flex: none; min-height: 172px; height: auto; } .tall #panel { min-height: 276px; height: auto; }
+    #scrim { display: none; }
+    #sheet { top: 0; bottom: auto; max-height: 100%; border-radius: 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #sheet { animation: none; } button, #scrim { transition: none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 id="title">Pike &amp; Powder</h1>
+    <div id="gold" hidden><i class="coin"></i><span id="gold-n">0</span></div>
+    <div class="tools">
+      <button type="button" class="icon" id="sound" data-act="sound"></button>
+      <button type="button" class="icon" id="pause" data-act="pause"></button>
+    </div>
+  </header>
+  <div id="stage"><canvas id="field" aria-label="Battlefield"></canvas></div>
+  <div id="scrim"></div>
+  <div id="side"><div id="panel"></div><section id="sheet" hidden></section></div>
+  <div class="sr" id="live" aria-live="polite"></div>
+</div>
+<script>
+"use strict";
+const VERSION = "1.3.1";
+/* ───────── Data ───────── */
+const TYPES = {
+  pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
+  sword:   { name: "Sword",   side: "you", hp: 40, dmg: 10, range: 0.07,  speed: 0.13, cd: 0.58, role: "Solid fighter, chases once engaged" },
+  bow:     { name: "Bow",     side: "you", hp: 26, dmg: 8,  range: 0.30,  speed: 0.055, cd: 0.92, role: "Long range, stronger on hills" },
+  hound:   { name: "Hound",   side: "you", hp: 20, dmg: 16, range: 0.055, speed: 0.20, cd: 0.40, role: "Highest damage, dies fast" },
+  cavalry: { name: "Cavalry", side: "you", hp: 34, dmg: 12, range: 0.08,  speed: 0.26, cd: 0.62, role: "Fast, deadly from the side or back" },
+  grunt:   { name: "Grunt",   side: "foe", hp: 22, dmg: 6,  range: 0.07,  speed: 0.10, cd: 0.84, gold: 2, score: 1 },
+  shot:    { name: "Shot",    side: "foe", hp: 18, dmg: 7,  range: 0.28,  speed: 0.05, cd: 1.00, gold: 5, score: 2 },
+  brute:   { name: "Brute",   side: "foe", hp: 66, dmg: 13, range: 0.08,  speed: 0.05, cd: 1.12, gold: 9, score: 3 },
+  captain: { name: "Captain", side: "foe", hp: 120, dmg: 15, range: 0.085, speed: 0.065, cd: 0.70, gold: 18, score: 5 },
+};
+TYPES.rider = { name: "Rider", side: "foe", hp: 24, dmg: 9, range: 0.075, speed: 0.19, cd: 0.72, gold: 4, score: 2 };
+const FAST = ["cavalry", "hound", "rider"];
+const YOURS = ["pike", "sword", "bow", "hound", "cavalry"];
+const FOES = ["grunt", "rider", "shot", "brute", "captain"];
+const RECRUIT = { pike: 12, sword: 14, bow: 14, hound: 16, cavalry: 18 };
+const THEMES = [
+  { id: "pastel", you: "#f0b8c8", them: "#9ad7c4" },
+  { id: "neon",   you: "#39ff14", them: "#ff2bd6" },
+  { id: "ink",    you: "#f4f4f4", them: "#8a8a8a" },
+  { id: "blood",  you: "#f0d8c0", them: "#e23b3b" },
+  { id: "ice",    you: "#d7ecff", them: "#6eb0ff" },
+  { id: "moss",   you: "#d5e09a", them: "#c4843a" },
+  { id: "royal",  you: "#e8d27a", them: "#7a6cff" },
+];
+const DIFFS = [
+  { id: "easy",       name: "Easy",       start: 3,  step: 1,  hp: 0.02, w: { rider: 2, grunt: 16, shot: 5, brute: 2, captain: 1 } },
+  { id: "normal",     name: "Normal",     start: 5,  step: 2,  hp: 0.04, w: { rider: 3, grunt: 10, shot: 6, brute: 3, captain: 2 } },
+  { id: "medium",     name: "Medium",     start: 8,  step: 3,  hp: 0.06, w: { rider: 3, grunt: 8,  shot: 6, brute: 4, captain: 3 } },
+  { id: "hard",       name: "Hard",       start: 12, step: 5,  hp: 0.09, w: { rider: 3, grunt: 6,  shot: 5, brute: 5, captain: 4 } },
+  { id: "extra",      name: "Extra hard", start: 18, step: 8,  hp: 0.13, w: { rider: 3, grunt: 4,  shot: 5, brute: 6, captain: 6 } },
+  { id: "impossible", name: "Impossible", start: 30, step: 12, hp: 0.20, w: { rider: 2, grunt: 2,  shot: 4, brute: 6, captain: 10 } },
+];
+const EMOJI = { rider: "🏇", king: "🤴", pike: "🔱", sword: "🗡️", bow: "🏹", hound: "🐕", cavalry: "🐎", grunt: "🪖", shot: "🎯", brute: "🦍", captain: "👑" };
+/* 24×24 paths. f = filled, s = stroked. Shared by the canvas and the buttons. */
+const toe = (x, y) => `M${x - 1.9} ${y}a1.9 2.5 0 1 0 3.8 0a1.9 2.5 0 1 0-3.8 0z`;
+const GLYPH = {
+  pike:    { f: "M12 1L16 9.5H8Z", s: "M12 9.5V22.500M8.500 13H15.500" },
+  sword:   { f: "", s: "M20.500 3.500L9 15M5.500 11.500L12.500 18.500M8.500 15.500L4 20" },
+  bow:     { f: "", s: "M8 2.500C19 6 19 18 8 21.500ZM3 12H21M18 9L21 12L18 15" },
+  hound:   { f: "M12 11.500c3.200 0 6.200 3.800 6.200 6.600 0 2-1.600 2.900-3.200 2.500-1-.3-2-.5-3-.5s-2 .2-3 .5c-1.600.4-3.200-.5-3.200-2.500 0-2.800 3-6.600 6.200-6.600z" + toe(4.200, 10.500) + toe(9, 6) + toe(15, 6) + toe(19.800, 10.500), s: "" },
+  cavalry: { f: "", s: "M7.500 20.500C2.500 13 4 3.500 12 3.500S21.500 13 16.500 20.500M5 20.500H9M15 20.500H19" },
+  grunt:   { f: "M4 14.500C4 7.500 7.500 4.500 12 4.500S20 7.500 20 14.500Z", s: "M2.500 18H21.500" },
+  shot:    { f: "", s: "M5.500 12a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M12 2V8M12 16V22M2 12H8M16 12H22" },
+  brute:   { f: "M3.500 3H20.500V11.500H3.500Z", s: "M12 11.500V22" },
+  captain: { f: "M3.500 19.500L2.500 7L8 12L12 4L16 12L21.500 7L20.500 19.500Z", s: "" },
+};
+GLYPH.king = GLYPH.captain; GLYPH.rider = GLYPH.cavalry;
+const PATHS = {};
+for (const k in GLYPH) PATHS[k] = { f: GLYPH[k].f && new Path2D(GLYPH[k].f), s: GLYPH[k].s && new Path2D(GLYPH[k].s) };
+const ICON = {
+  pause: '<svg viewBox="0 0 24 24"><path d="M8.500 5V19M15.500 5V19"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><path d="M4 7H13M19 7H20M4 17H5M11 17H20"/><circle cx="16" cy="7" r="2.700"/><circle cx="8" cy="17" r="2.700"/></svg>',
+  on: '<svg viewBox="0 0 24 24"><path d="M4 9.500V14.500H7.500L12 18.500V5.500L7.500 9.500ZM15.500 9.500Q17.500 12 15.500 14.500M18.500 7Q22 12 18.500 17"/></svg>',
+  off: '<svg viewBox="0 0 24 24"><path d="M4 9.500V14.500H7.500L12 18.500V5.500L7.500 9.500ZM16 9.500L21 14.500M21 9.500L16 14.500"/></svg>',
+};
+const CAMP = 0.64;
+const FIGHT_LINE = 0.35, PASPECT = 1.5, TSTEP = 1 / 60;
+const AMMO = { powder: ["Powder", "strike"], smoke: ["Smoke", "drop smoke"], rally: ["Rally", "rally troops"] };
+const STANCE = { auto: ["Auto", "Fights whoever comes down its lane"], hold: ["Hold", "Stays at its post, won't chase"], charge: ["Charge", "Hunts the nearest enemy, archers first"] };
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+/* ───────── State ───────── */
+const $ = id => document.getElementById(id);
+const canvas = $("field"), ctx = canvas.getContext("2d");
+const panel = $("panel"), sheet = $("sheet");
+let youColor = THEMES[0].you, themColor = THEMES[0].them, themeName = "pastel", art = "icons";
+let oled = true, kmoves = 2;   // kmoves = your moves per turn in Take the king
+let userZoom = 1, soundOn = true, mode = "endless", guideOpen = false;
+let kview = "levels", pview = "levels", randId = "easy";
+let seed = 0, chosen = 0, ammo = "powder", clouds = [], pulses = [];   // chosen = placed unit being given a stance
+let difficulty = "easy", runDiff = "easy";      // menu choice / difficulty locked to the current run
+let dpr = 1, W = 1, H = 1, dirty = true;
+let state = "menu", paused = false, level = 1, gold = 0, nextId = 1, incoming = [];
+let roster = [], selected = "pike", units = [], fightFit = 1, buyQty = "1";
+let strikes = [], floats = [], shots = [], sparks = [], slashes = [], craters = [];
+let now = 0, last = 0, tapReady = 0, endAt = 0, won = false, denyUntil = 0, denyAt = null, wasReady = true;
+let shake = 0, banner = "", pointer = null, drag = null;
+let rank = { size: 0, damage: 0, time: 0, gold: 0 };
+let stats = { kills: 0, strikes: 0, hits: 0 }, wave = { gold: 0, lost: 0 }, startHp = { you: 1, foe: 1 }, newBest = false;
+
+/* ───────── Storage ───────── */
+const store = {
+  get(k) { try { return localStorage.getItem("linetap-" + k); } catch (e) { return null; } },
+  json(k) { try { return JSON.parse(this.get(k) || "null"); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem("linetap-" + k, typeof v === "string" ? v : JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem("linetap-" + k); } catch (e) {} },
+};
+const HEX = /^#[0-9a-f]{6}$/i;
+function loadPrefs() {
+  const d = store.get("diff"); if (DIFFS.some(x => x.id === d)) difficulty = d;
+  const z = parseFloat(store.get("zoom") || ""); if (z >= 0.6 && z <= 1.6) userZoom = z;
+  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = store.get("pview") === "random" ? "random" : "levels"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
+  const s = store.json("look");
+  if (s) {
+    if (HEX.test(s.you)) youColor = s.you;
+    if (HEX.test(s.them)) themColor = s.them;
+    themeName = THEMES.some(t => t.id === s.theme) ? s.theme : "";
+    oled = s.oled !== false;
+    art = s.art || (s.theme === "emoji" ? "emoji" : "icons");
+  }
+}
+function saveLook() { store.set("look", { you: youColor, them: themColor, theme: themeName, art, oled }); }
+function saveRun() {
+  if (scn || tac) return; store.set("run", { v: 1, app: VERSION, seed, stage: state, runDiff, level, gold, nextId, incoming, roster, rank, stats, wave }); }
+function savedRun() {
+  const r = store.json("run");
+  const ok = r && r.v === 1 && (r.stage === "setup" || r.stage === "between") && DIFFS.some(d => d.id === r.runDiff) &&
+    Number.isFinite(r.level) && Number.isFinite(r.gold) && r.rank && r.stats && r.wave &&
+    Array.isArray(r.roster) && r.roster.length && r.roster.every(u => YOURS.includes(u.type)) &&
+    Array.isArray(r.incoming) && r.incoming.length && r.incoming.every(t => FOES.includes(t));
+  return ok ? r : null;
+}
+function best(id) { return (store.json("best") || {})[id] || 0; }
+
+/* ───────── Rules ───────── */
+function uid() { return nextId++; }
+function aspect() { return editing() ? (ed.d.type === "king" ? ROWS / COLS : PASPECT) : tac ? ROWS / COLS : scn ? PASPECT : H / Math.max(1, W); }   // boards and puzzles are identical on every screen shape
+function radius() { return 0.14 * Math.pow(1.14, rank.size); }
+function tapDmg(n = rank.damage) { return Math.round(16 * Math.pow(1.28, n)); }
+function tapCd(n = rank.time) { return Math.max(0.35, 4.8 * Math.pow(0.86, n)); }
+function price(n) { return Math.round(10 * Math.pow(1.6, n)); }
+function killGold(type) { return Math.round((TYPES[type].gold || 0) * (1 + rank.gold * 0.5)); }
+function diff() { return DIFFS.find(d => d.id === runDiff) || DIFFS[0]; }
+function foeScale() { return 1 + (level - 1) * diff().hp; }
+function dist(a, b) { return Math.hypot(a.x - b.x, (a.y - b.y) * aspect()); }
+function living(side) { return units.filter(u => u.hp > 0 && (!side || u.side === side)); }
+function placed() { return roster.filter(r => r.place); }
+function unplaced(type) { return roster.filter(r => !r.place && (!type || r.type === type)); }
+function nextType() { return unplaced(selected).length ? selected : YOURS.find(t => unplaced(t).length) || selected; }
+function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+function clampCamp(p) { return { x: clamp(p.x, 0.06, 0.94), y: clamp(p.y, CAMP + 0.03, 0.95) }; }
+/* How far the blast shrinks in crowded waves. Set once per wave, never affected by the unit-size setting. */
+function blastFit(n) { return n <= 8 ? 1 : Math.max(0.6, Math.sqrt(8 / n)); }
+function blast() { return radius() * fightFit; }
+
+/* ───────── Terrain: one height map drives the contour lines and the rules ───────── */
+let landMemo = { key: "" }, landHeld = null; const landStore = new Map(), LX = 100, LY = 150;
+function land() {
+  const asp = aspect(), id = editing() ? "e" + ed.d.id + ":" + ed.d.grid.join("") : tac ? "t" + tac.b.id : scn ? (scn.p.grid ? "g" + scn.p.key : scn.p.seed * 131) : state === "menu" ? 3 * 7919 : seed * 613 + level * 7919, key = id + "|" + asp.toFixed(2);
+  if (landMemo.key === key) return landMemo;
+  if (landStore.has(key)) return landMemo = landStore.get(key);
+  let q = typeof id === "number" ? (id % 2147483646) + 1 : 97; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd();
+  const waves = Array.from({ length: 6 }, (_, i) => { const a = rnd() * 6.283, f = 2.2 + i * 1.3; return [Math.cos(a) * f, Math.sin(a) * f, rnd() * 6.283, 1 / (1 + i * 0.6)]; });
+  const wave = (x, y) => { let v = 0; for (const w of waves) v += Math.sin(w[0] * x + w[1] * y * asp + w[2]) * w[3]; return v; };
+  let height = wave, hi, lo;
+  if (onBoardNow()) {   // the board's hills and bogs are set by hand; the contours follow them
+    const g = (c, r) => cellZone(clamp(c, 0, COLS - 1), clamp(r, 0, ROWS - 1)) * 1.7;
+    height = (x, y) => { const c = x * COLS - 0.5, r = y * ROWS - 0.5, i = Math.floor(c), j = Math.floor(r), a = c - i, b = r - j; return (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b + wave(x, y) * 0.22; };
+    hi = 1e9; lo = -1e9;
+  } else if (editing() || (scn && scn.p.grid)) {   // hand-painted ground, smoothed between cells
+    const grid = editing() ? ed.d.grid : scn.p.grid, g = (c, r) => { const m = grid[clamp(r, 0, GR - 1)][clamp(c, 0, GC - 1)]; return m === "^" ? 1.7 : m === "~" ? -1.7 : 0; };
+    height = (x, y) => { const c = x * GC - 0.5, r = y * GR - 0.5, i = Math.floor(c), j = Math.floor(r), a = c - i, b = r - j; return (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b + wave(x, y) * 0.12; };
+    hi = 0.9; lo = -0.9;
+  } else { const all = []; for (let j = 0; j < 30; j++) for (let i = 0; i < 20; i++) all.push(wave((i + 0.5) / 20, (j + 0.5) / 30)); all.sort((a, b) => a - b); lo = all[150]; hi = all[420]; }
+  if (landStore.size > 7) landStore.delete(landStore.keys().next().value);
+  landMemo = { key, height, hi, lo, zone: new Int8Array(LX * LY).fill(9) }; landStore.set(key, landMemo); return landMemo;
+}
+/* 1 = high ground, -1 = bog, 0 = open */
+function terrainAt(x, y) {   // looked up on a fine grid that fills in as it's used, because fights ask this constantly
+  const l = landHeld || land(), i = clamp(Math.floor(x * LX), 0, LX - 1), j = clamp(Math.floor(y * LY), 0, LY - 1), k = j * LX + i;
+  if (l.zone[k] === 9) { const h = l.height((i + 0.5) / LX, (j + 0.5) / LY); l.zone[k] = h >= l.hi ? 1 : h <= l.lo ? -1 : 0; }
+  return l.zone[k];
+}
+
+function rollLevel(n) { const d = diff(); return rollFoes(d.start + (n - 1) * d.step, d.w, n >= 3); }
+function rollFoes(left, w, riders) {
+  let need = 3, guard = 0; const out = [];
+  while ((left > 0 || need > 0) && guard++ < 800) {
+    const room = left - Math.max(0, need - 1), opts = FOES.filter(t => TYPES[t].score <= room && (t !== "rider" || riders)), bag = [];
+    for (const t of opts.length ? opts : ["grunt"]) for (let i = 0; i < w[t]; i++) bag.push(t);
+    const pick = bag[Math.floor(Math.random() * bag.length)];
+    out.push(pick); left -= TYPES[pick].score; if (need > 0) need--;
+  }
+  return out;
+}
+function clearFx() { strikes = []; floats = []; shots = []; sparks = []; slashes = []; craters = []; clouds = []; pulses = []; shake = 0; banner = ""; denyAt = null; }
+function freshRun() {
+  tac = null; kr = null; scn = null; chosen = 0; seed = 1 + Math.floor(Math.random() * 9999);   runDiff = difficulty; level = 1; gold = 0; nextId = 1; rank = { size: 0, damage: 0, time: 0, gold: 0 };
+  stats = { kills: 0, strikes: 0, hits: 0 }; wave = { gold: 0, lost: 0 }; newBest = false;
+  roster = ["pike", "pike", "sword", "bow", "cavalry"].map(type => ({ id: uid(), type, place: null, mult: 1 }));
+  selected = "pike"; units = []; incoming = rollLevel(1); clearFx();
+  go("setup");
+}
+function resumeRun() {
+  const r = savedRun(); if (!r) return freshRun(); tac = null; kr = null;
+  ({ runDiff, level, gold, nextId, incoming, roster, rank, stats, wave } = r); seed = r.seed || 0; scn = null; chosen = 0;
+  units = []; newBest = false; clearFx(); go(r.stage);
+}
+function go(s) { state = s; paused = false; pointer = null; drag = null; terrain = null; sync(); }
+
+/* ───────── Deployment ───────── */
+const ROW = { pike: 0.7, sword: 0.785, cavalry: 0.785, bow: 0.88, hound: 0.88 };
+function autoDeploy() {
+  const open = unplaced(); if (!open.length) return;
+  if (!placed().length && open.length <= 18) {
+    const rows = {};
+    for (const r of open) (rows[ROW[r.type]] = rows[ROW[r.type]] || []).push(r);
+    if (Object.values(rows).every(a => a.length <= 9)) {
+      for (const y in rows) rows[y].forEach((r, i, a) => {
+        const span = Math.min(0.76, 0.24 * (a.length - 1));
+        r.place = { x: a.length === 1 ? 0.5 : 0.5 - span / 2 + span * i / (a.length - 1), y: +y };
+      });
+      sfx.place(); return sync();
+    }
+  }
+  // Fill gaps around whatever is already standing; tighten the spacing if the camp is full.
+  const free = [];
+  for (let gap = 0.15; free.length < open.length && gap > 0.02; gap *= 0.8) {
+    free.length = 0;
+    for (let y = 0.69; y <= 0.95; y += gap / aspect())
+      for (let x = 0.08; x <= 0.921; x += gap) if (!placed().some(r => dist(r.place, { x, y }) < gap * 0.9)) free.push({ x, y });
+  }
+  open.sort((a, b) => ROW[a.type] - ROW[b.type]);
+  for (const r of open) {
+    let bi = 0, bs = 1e9;
+    free.forEach((p, i) => { const s = Math.abs(p.y - ROW[r.type]) * 3 + Math.abs(p.x - 0.5) * 0.5; if (s < bs) { bs = s; bi = i; } });
+    r.place = free.length ? free.splice(bi, 1)[0] : { x: 0.1 + Math.random() * 0.8, y: ROW[r.type] };
+  }
+  sfx.place(); sync();
+}
+function placeNewAt(p) {
+  const type = nextType(), bag = unplaced(type);
+  if (!bag.length) return p.y >= CAMP ? note(p, "Everyone is placed") : null;
+  if (p.y < CAMP) return note(p, "Place below the line");
+  const cp = clampCamp(p);
+  if (placed().some(r => dist(r.place, cp) < 0.06)) return note(p, "Too close");
+  selected = type; bag[0].place = cp;
+  spawnSparks(cp.x, cp.y, youColor, 6, 0.14); ground(cp); sfx.place(); sync();
+}
+function note(p, text) { floats.push({ x: clamp(p.x, 0.2, 0.8), y: p.y, t: 0, text, color: "#f6f2f8" }); }
+function ground(p) { const z = terrainAt(p.x, p.y); if (z) note(p, z > 0 ? "High ground" : "Bog"); }
+/* ── Terrain and pikes: the same rules in every mode. Real time uses these numbers, the board rounds them to squares and hearts. ── */
+const HILL_REACH = 4 / 3, HILL_HIT = 1.5, BOG_PACE = 0.5, COVER = 0.5, COVER_NEAR = 0.2;
+/* A friendly pike beside a unit covers it from attacks coming from the pike's side (within 60 degrees), whichever way either is facing. */
+function coverFrom(tx, ty, ax, ay, pikes, near) {
+  const al = Math.hypot(ax - tx, ay - ty) || 1;
+  return pikes.find(([px, py]) => { const l = Math.hypot(px - tx, py - ty); return l > 0 && l <= near && ((px - tx) * (ax - tx) + (py - ty) * (ay - ty)) / (l * al) > 0.499; });
+}
+function coveredBy(t, from, list) {
+  if (t.type === "pike") return null; const k = aspect(), hit = coverFrom(t.x, t.y * k, from.x, from.y * k, list.filter(p => p !== t && p.type === "pike" && p.hp > 0).map(p => [p.x, p.y * k, p]), COVER_NEAR);
+  return hit ? hit[2] : null;
+}
+
+/* ───────── Combat ───────── */
+function layoutFoes(list) {
+  const groups = [[0.22, list.filter(t => t === "grunt")], [0.16, list.filter(t => t === "rider")], [0.12, list.filter(t => t === "brute" || t === "captain")], [0.05, list.filter(t => t === "shot")]];
+  const out = [], per = 7;
+  for (const [y0, arr] of groups) arr.forEach((type, i) => {
+    const row = Math.floor(i / per), n = Math.min(per, arr.length - row * per);
+    out.push({ type, x: n === 1 ? 0.5 : 0.12 + 0.76 * (i % per) / (n - 1), y: Math.min(0.42, y0 + row * 0.07) });
+  });
+  return out;
+}
+function spawn(type, x, y, side, mult) {
+  const t = TYPES[type], grow = side === "foe" ? foeScale() : mult;
+  const hp = Math.max(1, Math.round(t.hp * grow));
+  return { id: uid(), type, side, x, y, homeX: x, homeY: y, face: side === "you" ? -Math.PI / 2 : Math.PI / 2, stance: "auto", rally: null, stopped: false, hp, max: hp, dmg: Math.max(1, Math.round(t.dmg * grow)), range: t.range, speed: t.speed, cd: t.cd,
+    atk: 0.15, stun: 0, flash: 0, lunge: 0, fade: 0, chasing: false, paid: false, mult, wait: type === "brute" || type === "captain" ? 1.5 : type === "shot" ? 0.35 : 0 };
+}
+function fieldArmies() {
+  units = placed().map(r => Object.assign(spawn(r.type, r.place.x, r.place.y, "you", r.mult || 1), { rosterId: r.id, stance: r.stance || "auto" }));
+  for (const s of foeSpots()) units.push(spawn(s.type, s.x, s.y, "foe", 1));
+  fightFit = blastFit(units.length);
+}
+function foeSpots() { return scn ? scn.p.foe.map(([type, x, y]) => ({ type, x, y })) : layoutFoes(incoming); }
+function startFight() {
+  if (!placed().length) return;
+  saveRun(); clearFx(); chosen = 0; if (planned()) { resetPlan(); scn.shell = 0; scn.arm = false; scn.msg = ""; } ammo = "powder"; if (scn && !scnLeft("powder")) ammo = scnLeft("smoke") ? "smoke" : "rally";
+  fieldArmies();
+  startHp = { you: sumHp("you"), foe: sumHp("foe") };
+  wave = { gold: 0, lost: 0 }; tapReady = now; wasReady = true; endAt = 0;
+  sfx.start(); go("fight");
+}
+function sumHp(side) { return living(side).reduce((n, u) => n + u.hp, 0); }
+function nearest(u, list) { let b = null, bd = 1e9; for (const o of list) { const d = dist(u, o); if (d < bd) { bd = d; b = o; } } return b; }
+function pickTarget(u, list) {
+  if (u.stance === "hold") { const near = list.filter(o => dist(o, { x: u.homeX, y: u.homeY }) < Math.max(0.2, u.range)); return near.length ? nearest(u, near) : null; }
+  if (u.stance === "charge") { let b = null, bs = 1e9; for (const o of list) { const s = dist(u, o) - (o.type === "shot" ? 0.3 : 0); if (s < bs) { bs = s; b = o; } } return b; }
+  if (u.type === "hound" || u.type === "rider" || u.chasing) return nearest(u, list);
+  let b = null, bs = 1e9;
+  for (const o of list) { const s = dist(u, o) + Math.abs(o.x - u.homeX) * 1.15; if (s < bs) { bs = s; b = o; } }
+  return b;
+}
+function ranged(u) { return u.range > 0.15; }
+function smoked(u) { return clouds.some(c => dist(c, u) <= c.r); }
+function rangeOf(u) { return u.range * (ranged(u) && terrainAt(u.x, u.y) > 0 ? HILL_REACH : 1) * (u.type === "shot" && smoked(u) ? 0.4 : 1); }
+/* A pike standing on the line of an enemy arrow takes it instead. */
+function screen(u, t, mine) {
+  const asp = aspect(), dx = t.x - u.x, dy = (t.y - u.y) * asp, L = dx * dx + dy * dy || 1;
+  return mine.find(p => { if (p.type !== "pike" || p === t || p.hp <= 0) return false; const px = p.x - u.x, py = (p.y - u.y) * asp, k = (px * dx + py * dy) / L; return k > 0.05 && k < 0.97 && Math.hypot(px - dx * k, py - dy * k) < 0.045; });
+}
+function attack(u, t, mine) {
+  const color = u.side === "you" ? youColor : themColor, far = ranged(u);
+  if (!far && !u.stopped && t.type === "pike" && FAST.includes(u.type) && Math.cos(Math.atan2((t.y - u.y) * aspect(), t.x - u.x) - t.face) <= 0.05) { u.stopped = true; u.stun = 0.6; u.hp -= t.dmg; u.flash = 0.1; note(u, "Stopped"); spawnSparks(u.x, u.y, "#f6f2f8", 6, 0.2); sfx.clash(); return; }
+  let hit = u.dmg, blocked = null;
+  if (far && u.side === "foe") { blocked = screen(u, t, mine); if (blocked) { t = blocked; hit *= 0.5; spawnSparks(t.x, t.y, "#f6f2f8", 5, 0.18); } }
+  const ang = Math.atan2((t.y - u.y) * aspect(), t.x - u.x), flank = !blocked && Math.cos(ang - t.face) > 0.05, quick = u.type === "cavalry" || u.type === "hound";
+  if (far && terrainAt(u.x, u.y) > 0) hit *= HILL_HIT;
+  if (flank) { hit *= quick ? 1.5 : 1.35; if (quick) t.atk += 0.25; if (!u.told) { u.told = true; note(t, "Flank"); } }
+  if (!blocked && coveredBy(t, u, u.side === "foe" ? mine : living("foe"))) {
+    if (u.type === "brute") { t.x += Math.cos(ang) * 0.02; t.y += Math.sin(ang) * 0.02 / aspect(); } else hit *= COVER;
+  }
+  if (u.type === "pike" && !t.stopped && FAST.includes(t.type)) { t.stopped = true; t.stun = 0.6; note(t, "Stopped"); }
+  t.hp -= Math.max(1, Math.round(hit)); t.flash = 0.1; u.atk = u.cd; u.lunge = 0.12; u.aim = { x: t.x, y: t.y };
+  if (far) { shots.push({ x: u.x, y: u.y, tx: t.x, ty: t.y, t: 0, color }); sfx.arrow(); }
+  else { slashes.push({ x: t.x, y: t.y, a: ang, t: 0, color }); sfx.clash(); }
+}
+function stepToward(u, t, step) {
+  const vx = t.x - u.x, vy = (t.y - u.y) * aspect(), len = Math.hypot(vx, vy) || 1;
+  u.x += vx / len * step; u.y += vy / len * step / aspect();
+}
+function separate() {
+  const min = 0.065, asp = aspect();
+  for (let i = 0; i < units.length; i++) {
+    const a = units[i]; if (a.hp <= 0) continue;
+    for (let j = i + 1; j < units.length; j++) {
+      const b = units[j]; if (b.hp <= 0 || a.side !== b.side) continue;
+      const dx = a.x - b.x, dy = (a.y - b.y) * asp, d = Math.hypot(dx, dy);
+      if (d < 0.001) { a.x += 0.01; continue; }
+      if (d < min) {
+        const push = (min - d) * 0.5 / d;
+        a.x += dx * push; a.y += dy * push / asp; b.x -= dx * push; b.y -= dy * push / asp;
+      }
+    }
+    a.x = clamp(a.x, 0.04, 0.96); a.y = clamp(a.y, 0.04, 0.96);
+  }
+}
+function tryStrike(p) {
+  if (endAt || planned()) return;
+  if (now < tapReady) { denyUntil = now + 0.35; denyAt = p; sfx.deny(); return; }
+  if (scn && scnLeft(ammo) <= 0) { note(p, "None left"); sfx.deny(); return; }
+  tapReady = now + tapCd(); wasReady = false; if (scn) scn.used[ammo]++;
+  if (ammo !== "powder") { ammo === "smoke" ? dropSmoke(p) : rallyAt(p); if (scn) paintAmmo(); return; }
+  if (scn) paintAmmo();
+  const rad = blast(), dmg = tapDmg(); let n = 0;
+  strikes.push({ x: p.x, y: p.y, r: rad, t: 0 });
+  craters.push({ x: p.x, y: p.y, r: rad * 0.55, a: Math.random() * 6 }); if (craters.length > 24) craters.shift();
+  spawnSparks(p.x, p.y, youColor, 18, 0.5); shake = 1;
+  for (const u of living("foe")) {
+    const d = dist(u, p); if (d > rad) continue;
+    u.hp -= dmg; u.stun = 0.5; u.flash = 0.18;
+    const k = 0.025 / Math.max(0.04, d);
+    u.x += (u.x - p.x) * k; u.y += (u.y - p.y) * k;
+    spawnSparks(u.x, u.y, themColor, 5, 0.22); n++;
+  }
+  if (scn) blastGaps(p, rad);
+  stats.strikes++; if (n) stats.hits++;
+  floats.push({ x: p.x, y: p.y, t: 0, text: n ? n + " hit" : "Miss", color: "#f6f2f8" });
+  sfx.boom(n);
+  try { navigator.vibrate && navigator.vibrate(n ? 14 : 5); } catch (e) {}
+}
+function dropSmoke(p) { clouds.push({ x: p.x, y: p.y, r: Math.max(0.17, blast() * 1.2), t: 0 }); sfx.smoke(); }
+function rallyAt(p) {
+  let n = 0; for (const u of living("you")) if (dist(u, p) < 0.45) { u.rally = { x: p.x, y: p.y, t: 2.5 }; n++; }
+  pulses.push({ x: p.x, y: p.y, r: 0.45, t: 0 }); note(p, n ? n + " rallied" : "Nobody near"); sfx.horn();
+}
+function tick(dt) {
+  if (scn && !endAt) scn.t += dt;
+  if (planned() && !endAt) planTick(dt);
+  for (const c of clouds) c.t += dt; clouds = clouds.filter(c => c.t < 4);
+  const you = living("you"), foe = living("foe");
+  const mine = you.slice();
+  for (const u of units) {
+    u.flash = Math.max(0, u.flash - dt); u.lunge = Math.max(0, u.lunge - dt);
+    if (u.hp <= 0) {
+      if (!u.paid) {
+        u.paid = true; spawnSparks(u.x, u.y, u.side === "you" ? youColor : themColor, 10, 0.28); sfx.fall(u.side);
+        if (scn) { if (u.side === "you") scn.lost++; }
+        else if (u.side === "foe") {
+          const g = killGold(u.type); gold += g; wave.gold += g; stats.kills++;
+          floats.push({ x: u.x, y: u.y - 0.04, t: 0, text: "+" + g, color: "#f2c56a" }); paintHead();
+        } else wave.lost++;
+      }
+      u.fade += dt; continue;
+    }
+    u.atk = Math.max(0, u.atk - dt); u.stun = Math.max(0, u.stun - dt);
+    if (u.stun > 0) continue;
+    if (u.wait > 0) { u.wait -= dt; if (u.wait > 0) continue; }
+    const list = u.side === "you" ? foe : you, bog = terrainAt(u.x, u.y) < 0 ? BOG_PACE : 1;
+    const walk = (to, speed, stop) => { if (scn && scn.wall) { const via = route(u, to); if (!via) return; if (via !== to) { to = via; stop = 0; } } u.face = Math.atan2((to.y - u.y) * aspect(), to.x - u.x); stepToward(u, to, Math.min(speed * bog * dt, Math.max(0, dist(u, to) - stop))); };
+    if (u.rally) { u.rally.t -= dt; if (u.rally.t > 0 && dist(u, u.rally) > 0.06) { walk(u.rally, u.speed * 1.4, 0); continue; } u.rally = null; u.homeX = u.x; u.homeY = u.y; }
+    const t = list.length ? pickTarget(u, list) : null;
+    if (!t) { if (u.stance === "hold" && dist(u, { x: u.homeX, y: u.homeY }) > 0.01) walk({ x: u.homeX, y: u.homeY }, u.speed, 0); continue; }
+    const d = dist(u, t), rng = rangeOf(u);
+    if (d > rng) { walk(t, u.speed, rng - 0.004); continue; }
+    u.face = Math.atan2((t.y - u.y) * aspect(), t.x - u.x);
+    if (u.type === "sword") u.chasing = true;
+    if (u.atk <= 0) attack(u, t, mine);
+  }
+  separate();
+  if (scn && scn.wall) holdBanks();
+  units = units.filter(u => u.hp > 0 || u.fade < 0.35);
+  if (!wasReady && now >= tapReady) { wasReady = true; sfx.ready(); }
+  if (!endAt && scn) {
+    const s = scnView(), clear = !living("foe").length, out = scn.p.fail && scn.p.fail(s) ? "fail" : clear || (scn.p.win && scn.p.win(s)) ? "win" : !living("you").length || (planned() && s.time >= 30) ? "fail" : "";
+    if (out) { endAt = now + 1.05; won = out === "win"; if (!quiet) { banner = won ? "Solved" : "Not this time"; won ? sfx.win() : sfx.lose(); $("live").textContent = banner; } }
+  } else if (!endAt) {
+    const lost = !living("you").length;
+    if (lost || !living("foe").length) { endAt = now + 1.05; won = !lost; banner = won ? "Line held" : "Line broken"; won ? sfx.win() : sfx.lose(); $("live").textContent = banner; }
+  } else if (now >= endAt) scn ? (planned() ? endWatch() : endPuzzle()) : won ? finishWave() : loseRun();
+}
+function fxTick(dt) {
+  shake = Math.max(0, shake - dt * 3.5);
+  const age = (a, life) => { for (const o of a) o.t += dt; return a.filter(o => o.t < (life || o.life)); };
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= 0.96; s.vy *= 0.96; }
+  strikes = age(strikes, 0.5); floats = age(floats, 0.9); shots = age(shots, 0.16); slashes = age(slashes, 0.16); pulses = age(pulses, 0.7); sparks = age(sparks);
+}
+function setBest(n) {
+  if (n < 2) return;   // nothing beaten yet
+  const all = store.json("best") || {};
+  if (n > (all[runDiff] || 0)) { all[runDiff] = n; store.set("best", all); newBest = true; }
+}
+function finishWave() {
+  const alive = new Set(living("you").map(u => u.rosterId));
+  roster = roster.filter(r => !r.place || alive.has(r.id));
+  gold += 8; wave.gold += 8; level++; incoming = rollLevel(level);
+  units = []; clearFx(); setBest(level); go("between");
+}
+function loseRun() { setBest(level); store.del("run"); banner = ""; go("dead"); }
+
+/* ───────── Shop ───────── */
+const UPS = {
+  damage: ["Damage", n => "" + tapDmg(n)],
+  size:   ["Blast size", n => "+" + Math.round((Math.pow(1.14, n) - 1) * 100) + "%"],
+  time:   ["Reload", n => tapCd(n).toFixed(1) + "s"],
+  gold:   ["Bounty", n => "+" + n * 50 + "% gold"],
+};
+function maxed(kind) { return kind === "time" && tapCd() <= 0.35; }
+function buyUp(kind) { const c = price(rank[kind]); if (gold < c || maxed(kind)) return; gold -= c; rank[kind]++; sfx.buy(); sync(); }
+function qtyFor(type) { return buyQty === "1" ? 1 : buyQty === "5" ? 5 : clamp(Math.floor(gold / RECRUIT[type] / 5) * 5, 5, 40); }
+function recruit(type) {
+  const n = qtyFor(type), c = RECRUIT[type] * n; if (gold < c) return;
+  gold -= c; roster.push({ id: uid(), type, place: null, mult: n }); selected = type; sfx.buy(); sync();
+}
+function mergeable(type) {
+  const g = {};
+  for (const r of roster) if (r.type === type) (g[r.mult || 1] = g[r.mult || 1] || []).push(r);
+  const hit = Object.entries(g).find(([, l]) => l.length >= 5);
+  return hit ? { mult: +hit[0], list: hit[1], n: Math.min(20, Math.floor(hit[1].length / 5) * 5) } : null;
+}
+function merge(type) {
+  const m = mergeable(type); if (!m) return;
+  const ids = new Set(m.list.slice(0, m.n).map(r => r.id));
+  roster = roster.filter(r => !ids.has(r.id));
+  roster.push({ id: uid(), type, place: null, mult: m.mult * m.n }); selected = type; sfx.buy(); sync();
+}
+
+/* ───────── Interface ───────── */
+function glyph(type) {
+  if (art === "emoji") return `<span class="emoji" aria-hidden="true">${EMOJI[type]}</span>`;
+  const g = GLYPH[type];
+  return `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="${g.f}"/><path class="s" d="${g.s}"/></svg>`;
+}
+function btn(act, arg, html, cls = "", off = false, extra = "") { return `<button type="button" data-act="${act}" data-arg="${arg}" class="${cls}" ${off ? "disabled" : ""} ${extra}>${html}</button>`; }
+function seg(act, opts, cur, cls = "") { return `<div class="seg ${cls}">${opts.map(([v, l]) => btn(act, v, l, v === cur ? "on" : "", false, `aria-pressed="${v === cur}"`)).join("")}</div>`; }
+function foesRow() {
+  return `<div class="foes">${FOES.map(t => [t, incoming.filter(x => x === t).length]).filter(x => x[1]).map(([t, n]) => `<span>${glyph(t)}${n} ${TYPES[t].name}</span>`).join("")}</div>`;
+}
+function paintHead() {
+  const run = state !== "menu";
+  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? "Random puzzle" : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
+  $("gold").hidden = !run || !!scn || !!(kr && kr.fixed) || state === "edit" || state === "making"; $("side").classList.toggle("tall", state === "edit"); $("gold-n").textContent = (kr ? kr.gold : gold).toLocaleString();
+  const s = $("sound"); s.innerHTML = soundOn ? ICON.on : ICON.off; s.setAttribute("aria-label", soundOn ? "Mute sound" : "Turn sound on");
+  const p = $("pause"); p.innerHTML = state === "fight" ? ICON.pause : ICON.gear; p.setAttribute("aria-label", state === "fight" ? "Pause" : "Settings");
+  p.style.visibility = paused || guideOpen ? "hidden" : "";
+}
+function paintLook() {
+  const r = document.documentElement.style;
+  r.setProperty("--you", youColor); r.setProperty("--on-you", inkOn(youColor)); r.setProperty("--them", themColor);
+  document.documentElement.classList.toggle("oled", oled); $("chrome").content = oled ? "#000000" : "#16141d";
+  terrain = null; dirty = true;
+}
+function settingsSheet() {
+  return [`<h2>${state === "fight" ? "Paused" : "Settings"}</h2>
+    <div class="stack"><h3>Colors</h3>
+      <div class="sw">${THEMES.map(t => btn("theme", t.id, "", themeName === t.id ? "on" : "", false, `style="--a:${t.you};--b:${t.them}" aria-label="${t.id}" aria-pressed="${themeName === t.id}"`)).join("")}</div>
+      <div class="pick"><label>You<input type="color" id="c-you" value="${youColor}"></label><label>Enemy<input type="color" id="c-them" value="${themColor}"></label></div></div>
+    <div class="stack"><h3>Background</h3>${seg("oled", [["0", "Dark"], ["1", "OLED black"]], oled ? "1" : "0")}</div>
+    <div class="stack"><h3>Unit art</h3>${seg("art", [["icons", "Icons"], ["emoji", "Emoji"]], art)}</div>
+    <div class="stack"><h3>Unit size</h3>${seg("zoom", [["0.8", "Small"], ["1", "Normal"], ["1.25", "Large"], ["1.5", "Largest"]], String([0.8, 1, 1.25, 1.5].reduce((a, b) => Math.abs(b - userZoom) < Math.abs(a - userZoom) ? b : a)))}</div>`,
+    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
+}
+function menuSheet() {
+  const r = savedRun(), b = best(difficulty), tabs = seg("mode", [["endless", "Endless"], ["tactics", "King"], ["puzzles", "Puzzles"], ["create", "Create"]], mode);
+  if (mode === "tactics") {
+    const k = savedKing(), top = (store.json("kbest") || {})[bestKey(skill, kmoves)];
+    const sub = seg("kview", [["levels", "10 levels"], ["run", "Random run"]], kview), got = store.json("klevels") || {};
+    if (kview === "levels") return [`${tabs}<div class="stack"><h2>Take the king</h2><p>Every unit moves its own way, like chess. Take their king and keep yours.</p></div>${sub}
+      <div class="stack"><h3>Enemy</h3>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
+      <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>
+      <div class="battles">${KLEVELS.map((x, i) => btn("klevel", i, `<span>${i + 1}. ${x.name}</span><small>${x.brief}</small>${starText(got[levelKey(x.id, kmoves)] || 0)}`)).join("")}</div>`, btn("guide", "", "How units move", "quiet")];
+    return [`${tabs}<div class="stack"><h2>Take the king</h2><p>A new board every level. Spend the gold, face a bigger army. Lose your king and the run ends.</p></div>${sub}
+      <div class="stack"><div class="between"><h3>Enemy</h3><span style="color:var(--dim)">${top > 1 ? "Best: level " + top : ""}</span></div>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
+      <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>`,
+      (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "Start a new run", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + btn("guide", "", "How units move", "quiet"))];
+  }
+  if (mode === "puzzles") {
+    const got = store.json("strat") || {}, sub = seg("pview", [["levels", "10 puzzles"], ["random", "Random"]], pview), head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time your shells, press Go and watch.</p></div>${sub}`;
+    if (pview === "levels") return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, btn("guide", "", "Field guide", "quiet")];
+    const sv = store.json("rpuz"), on = sv && RAND[sv.id] && goodPuzzle(sv.p), n = (store.json("rwins") || {})[randId] || 0;
+    return [`${head}<div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${n ? n + " solved" : ""}</span></div>${seg("randid", Object.keys(RAND).map(k => [k, RAND[k].name]), randId)}<p>A new puzzle every time. Each one is tested first, so there's always a way to win.</p></div>`,
+      (on ? btn("ron", "", `Continue your ${RAND[sv.id].name.toLowerCase()} puzzle`, "primary") + `<div class="row">${btn("rnew", "", "New puzzle", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>` : btn("rnew", "", "Play", "primary") + btn("guide", "", "Field guide", "quiet"))];
+  }
+  if (mode === "create") return createSheet(tabs);
+  return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>
+    <div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${b > 1 ? "Best: level " + b : ""}</span></div>${seg("diff", DIFFS.map(d => [d.id, d.name]), difficulty, "three")}</div>`,
+    (r ? btn("continue", "", `Continue level ${r.level}, ${DIFFS.find(d => d.id === r.runDiff).name}`, "primary") + btn("new", "", "Start a new run", "quiet") : btn("new", "", "Play", "primary"))];
+}
+function shopSheet() {
+  const ups = Object.keys(UPS).map(k => {
+    const n = rank[k], c = price(n), m = maxed(k);
+    return btn("up", k, `<span>${UPS[k][0]}</span><span class="money">${m ? "Max" : c}</span><small>${UPS[k][1](n)}${m ? "" : " → " + UPS[k][1](n + 1)}</small>`, "", m || gold < c);
+  }).join("");
+  const rows = YOURS.map(t => {
+    const own = roster.filter(r => r.type === t).reduce((s, r) => s + (r.mult || 1), 0), n = qtyFor(t), c = n * RECRUIT[t], m = mergeable(t);
+    return `<div class="unit"><div class="disc">${glyph(t)}</div><div><b>${TYPES[t].name}</b><span class="own">${own || ""}</span><small>${TYPES[t].role}</small></div>
+      <div class="acts">${m ? btn("merge", t, "Merge " + m.n) : ""}${btn("recruit", t, `${n > 1 ? "×" + n + " " : ""}<span class="money">${c}</span>`, "buy", gold < c, `aria-label="Recruit ${n} ${TYPES[t].name} for ${c} gold"`)}</div></div>`;
+  }).join("");
+  return [`<div class="stack"><h2>Line held</h2><p><span class="money">+${wave.gold}</span> gold, ${wave.lost ? wave.lost + (wave.lost > 1 ? " units" : " unit") + " lost" : "no losses"}. Survivors heal in full.</p></div>
+    <div class="stack"><h3>Next wave</h3>${foesRow()}</div>
+    <div class="stack"><h3>Artillery</h3><div class="ups">${ups}</div></div>
+    <div class="stack lg"><div class="between"><h3>Recruit</h3>${seg("qty", [["1", "1"], ["5", "×5"], ["max", "Max"]], buyQty)}</div>${buyQty === "1" ? "" : "<p>Joins as one unit with the combined strength.</p>"}${rows}</div>`,
+    btn("setline", "", "Set the line", "primary")];
+}
+function makingSheet() { return [`<div class="stack"><h2>Building your puzzle</h2><p>Playing it out to make sure it can be won.</p><p id="making">Tested 0 layouts so far.</p></div>`, btn("menu", "", "Cancel", "quiet")]; }
+function guideSheet() {
+  const g = (t, b, x) => `<div>${glyph(t)}<span><b>${b}</b> ${x}</span></div>`, land = (z, b, x) => `<div><canvas data-zone="${z}" width="68" height="52"></canvas><span><b>${b}</b> ${x}</span></div>`;
+  const same = `<h3>Terrain and pikes</h3><p>These work the same in every mode.</p><div class="rules">${land(1, "Hill", "Archers shoot a third farther and hit half again as hard.")}${land(-1, "Bog", "Units move at about half speed.")}
+      ${g("pike", "Cover", "A unit next to its own pike takes half damage from attacks on the pike's side.")}${g("cavalry", "Pike wall", "Cavalry and riders that charge a pike head-on get hurt and stopped. Go around.")}${g("bow", "Blocked shots", "A pike in the way takes the arrow.")}</div>`;
+  const king = tac || (state === "menu" && mode === "tactics");
+  return [king ? `<h2>How units move</h2><p>You choose how many moves you get each turn, from 1 to 4. Split them between units, or move one and then attack with it. Attacking ends its turn. The enemy's moves depend on the difficulty.</p><p>Move onto an enemy to attack it. If it dies, you take its square. Every hit does 2 damage, plus or minus the rules below.</p>
+    <div class="rules">${Object.keys(PIECE).map(t => g(t, PIECE[t].name, PIECE[t].how + (PIECE[t].beats ? `. +2 against ${PLURAL[PIECE[t].beats]}` : ". Lose him and it's over") + ".")).join("")}</div>
+    ${same}<p>On the board, a hill bow shoots 4 squares for +1. A unit starting in a bog moves 1 square. Charging a pike head-on costs cavalry 2 health. Any unit in line blocks a shot.</p>
+    <h3>Position</h3><div class="rules">${g("sword", "Flank", "+1 from the side or back, +2 for cavalry. The pointer shows which way a unit faces. It turns toward whoever hits it.")}${g("king", "Marks", "A dashed outline means you can move and then hit that enemy. A red corner means an enemy could hit your unit on that square.")}</div>`
+  : `<h2>Field guide</h2>
+    ${same}
+    <h3>Position</h3><div class="rules">${g("cavalry", "Flank", "Hits from behind do 35% more, or 50% for cavalry and hounds.")}${g("brute", "Brute", "Ignores a pike's cover and shoves its target back.")}</div>
+    <h3>Shells</h3><div class="rules">${g("shot", "Powder", "Damage, stun and knockback.")}${g("bow", "Smoke", "4 seconds. Cuts enemy archers' range by 60%.")}${g("captain", "Rally", "Pulls nearby troops to your tap, 40% faster for 2.5 seconds.")}</div>
+    <h3>Puzzles</h3><p>Any blast sets off a powder keg, and kegs set off each other. A keg hurts both sides. Your own shells only hurt enemies.</p><p>Units cross a river only at a bridge. A blast drops the bridge, with everyone on it. A gate stays shut until a blast opens it.</p><p>The same plan always plays out the same way.</p>
+    <h3>Stances</h3><p>Tap a placed unit to set it. Hold stays at its post. Charge hunts archers first.</p>`, btn("guide", "", "Back", "primary")];
+}
+function deadSheet() {
+  return [`<div class="stack"><h2>Line broken at level ${level}</h2><p>${newBest ? "New best on " + diff().name + "." : "Best on " + diff().name + (best(runDiff) > 1 ? ": level " + best(runDiff) + "." : ": none yet. Beat level 1 to set one.")}</p></div>
+    <dl class="stats"><div><dt>Kills</dt><dd>${stats.kills}</dd></div><div><dt>Strikes</dt><dd>${stats.strikes}</dd></div><div><dt>On target</dt><dd>${stats.strikes ? Math.round(100 * stats.hits / stats.strikes) : 0}%</dd></div></dl>`,
+    btn("new", "", "New run", "primary") + btn("menu", "", "Menu", "quiet")];
+}
+let sheetKey = "";
+function sync() {
+  dirty = true; paintHead();
+  const f = document.activeElement, keep = f && f.dataset && f.dataset.act ? `[data-act="${f.dataset.act}"][data-arg="${f.dataset.arg || ""}"]` : null;
+  const s = sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
+  const key = s ? (sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
+  if (s) {
+    if (key !== sheetKey) { sheet.hidden = true; void sheet.offsetWidth; }   // restart the entry animation only for a new sheet
+    sheet.innerHTML = `<div class="body">${s[0]}</div><div class="foot">${s[1]}</div>`; sheet.querySelector(".body").scrollTop = top;
+  } else sheet.innerHTML = "";
+  sheet.querySelectorAll("[data-zone]").forEach(c => swatch(c, +c.dataset.zone));
+  sheet.hidden = !s; sheetKey = key; $("scrim").classList.toggle("show", !!s && state !== "menu"); panel.style.visibility = s ? "hidden" : "";
+  if (state === "setup") {
+    const on = nextType(), left = unplaced().length, pick = placed().find(r => r.id === chosen);
+    if (pick) {
+      const st = pick.stance || "auto";
+      panel.innerHTML = `<p class="role"><b>${TYPES[pick.type].name}</b> ${STANCE[st][1]}</p>${seg("stance", Object.keys(STANCE).map(k => [k, STANCE[k][0]]), st)}
+        <div class="row push">${btn("pickup", "", "Pick up")}${btn("unchoose", "", "Done", "primary")}</div>`;
+    } else if (planned()) planSetupPanel();
+    else panel.innerHTML = `<p class="role">${scn && !placed().length ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : left ? `<b>${TYPES[on].name}</b> ${TYPES[on].role}` : scn ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : "Drag to move a unit, tap it to give it orders"}</p>
+      <div class="chips">${YOURS.map(t => { const n = unplaced(t).length; return btn("pick", t, `${glyph(t)}<span>${TYPES[t].name}</span><span class="count">${n || ""}</span>`, n && on === t ? "on" : "", !n, `aria-label="${TYPES[t].name}, ${n} to place"`); }).join("")}</div>
+      <div class="row push">${left ? btn("auto", "", "Auto-deploy") : btn("clear", "", "Clear")}${btn("fight", "", "Fight", "primary", !placed().length)}</div>`;
+    panel.querySelector(".role").classList.toggle("wrap", !!scn && !pick);
+    if (!paused) saveRun();
+  } else if (state === "fight" && planned()) {
+    if (!$("clock")) panel.innerHTML = `<div class="force"><b id="n-you"></b><div class="bar flip"><i id="hp-you" style="background:var(--you)"></i></div><div class="bar"><i id="hp-foe" style="background:var(--them)"></i></div><b id="n-foe"></b></div>
+      <div id="clock"></div><div class="row push">${btn("fast", "", scn.fast ? "Normal speed" : "Double speed", "", false, `aria-pressed="${scn.fast}"`)}${btn("stop", "", "Stop and adjust")}</div>`;
+    syncFight();
+  } else if (state === "fight") {
+    if (!$("cool")) panel.innerHTML = `<div class="force"><b id="n-you"></b><div class="bar flip"><i id="hp-you" style="background:var(--you)"></i></div><div class="bar"><i id="hp-foe" style="background:var(--them)"></i></div><b id="n-foe"></b></div>
+      <div id="ammo"></div><div id="cool" class="push"><i></i><span></span></div>`;
+    paintAmmo();
+    syncFight();
+  } else if (state === "plan") planPanel();
+  else if (state === "edit") editPanel();
+  else if (state === "kset") { setPanel(); if (!paused) { kr.stage = "kset"; saveKing(); } }
+  else { panel.innerHTML = ""; if (state === "between" && !paused) saveRun(); if (state === "kshop" && !paused) { kr.stage = "kshop"; saveKing(); } }
+  if (keep && !document.activeElement.dataset.act) { const el = document.querySelector(keep); if (el && !el.disabled) el.focus({ preventScroll: true }); }
+}
+function paintAmmo() {
+  const box = $("ammo"); if (!box) return;
+  box.innerHTML = seg("ammo", Object.keys(AMMO).map(k => [k, AMMO[k][0] + (scn && scnLeft(k) !== Infinity ? " " + scnLeft(k) : "")]), ammo);
+  if (scn) box.querySelectorAll("button").forEach(b => { b.disabled = scnLeft(b.dataset.arg) <= 0; });
+}
+function syncFight() {
+  const cool = $("cool"), clock = $("clock"); if (!cool && !clock) return;
+  for (const s of ["you", "foe"]) { $("hp-" + s).style.transform = `scaleX(${clamp(sumHp(s) / startHp[s], 0, 1)})`; $("n-" + s).textContent = living(s).length; }
+  if (clock) { clock.textContent = scn.t.toFixed(1) + "s"; return; }
+  const left = Math.max(0, tapReady - now), deny = now < denyUntil;
+  cool.firstElementChild.style.transform = `scaleX(${1 - left / tapCd()})`;
+  cool.className = "push" + (left <= 0 ? " ready" : "") + (deny ? " deny" : "");
+  const txt = left <= 0 ? "Tap the field to " + AMMO[ammo][1] : "Reloading " + left.toFixed(1) + "s";
+  if (cool.lastElementChild.textContent !== txt) cool.lastElementChild.textContent = txt;
+}
+const ACT = {
+  sound() { soundOn = !soundOn; store.set("sound", soundOn ? "on" : "off"); if (soundOn) sfx.place(); paintHead(); },
+  pause() { if (!paused) { paused = true; pointer = null; drag = null; sync(); } },
+  resume() { paused = false; sync(); },
+  menu() { tac = null; kr = null; scn = null; ed = null; maker = null; chosen = 0; gold = 0; units = []; clearFx(); go("menu"); },
+  mode(m) { mode = m; addNote = ""; store.set("mode", m); sync(); },
+  skill(k) { skill = k; store.set("skill", k); sync(); }, endturn: endTurn, puzzle(i) { startPuzzle(+i); }, retry: retryPuzzle, guide() { guideOpen = !guideOpen; sync(); },
+  ammo(k) { ammo = k; paintAmmo(); syncFight(); }, stance(k) { const r = roster.find(r => r.id === chosen); if (r) r.stance = k; sync(); },
+  pickup() { const r = roster.find(r => r.id === chosen); if (r) r.place = null; chosen = 0; sync(); }, unchoose() { chosen = 0; sync(); },
+  kview(k) { kview = k; store.set("kview", k); sync(); }, pview(k) { pview = k; store.set("pview", k); sync(); }, randid(k) { randId = k; store.set("randid", k); sync(); },
+  klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { startKingLevel(kr.fixed, kr.src); }, ron() { randomPuzzle(false); }, rnew() { randomPuzzle(true); }, solve: showSolution,
+  ekind(k) { openEditor(blankLevel(k)); keepDraft(); }, edraft() { const d = store.json("draft"); if (goodLevel(d)) openEditor(d); }, cedit(id) { const d = myLevels().find(x => x.id === id); if (d) openEditor(d); }, cplay(id) { const d = myLevels().find(x => x.id === id); if (d) playLevel(d, "custom"); },
+  share(id) { sharing = myLevels().find(x => x.id === id) || null; shareNote = ""; sync(); }, unshare() { sharing = null; sync(); }, copy: copyCode, addlevel: addLevel,
+  send() { navigator.share({ title: "Pike & Powder", text: `Play my Pike & Powder level “${sharing.name}”. Paste this into Create:\n${levelCode(sharing)}` }).catch(() => {}); },
+  eback() { scn = null; tac = null; kr = null; units = []; clearFx(); endAt = 0; go("edit"); }, etab(t) { ed.tab = t; ed.msg = ""; wiping = false; maker = null; sync(); }, tool(t) { ed.tool = t; ed.msg = ""; sync(); }, efoe(t) { ed.foe = t; ed.msg = ""; sync(); },
+  enext() { ACT.etab({ map: "enemy", enemy: "squad", squad: "done" }[ed.tab]); }, eundo: undoEdit, eland: randomLand, etest() { playLevel(ed.d, "test"); }, esave: saveLevel, check: checkLevel,
+  more(t) { const d = ed.d, king = d.type === "king"; if (t === "shells" ? d.shells >= (king ? 9 : 5) : squadOf(d).length >= (king ? ARMY : 20) || (d.you[t] || 0) >= 9) { ed.msg = "That's the limit"; return sync(); } change(d => { if (t === "shells") d.shells++; else d.you[t] = (d.you[t] || 0) + 1; }); sync(); },
+  less(t) { change(d => { if (t === "shells") d.shells = Math.max(0, d.shells - 1); else d.you[t] = Math.max(0, (d.you[t] || 0) - 1); }); sync(); },
+  wipe() { if (!wiping) { wiping = true; return sync(); } store.set("customs", myLevels().filter(x => x.id !== ed.d.id)); store.del("draft"); wiping = false; ACT.menu(); },
+  tarm() { scn.arm = !scn.arm; scn.shell = 0; sync(); }, tminus() { shellTime(theShell().t - 0.25); }, tplus() { shellTime(theShell().t + 0.25); }, tdone() { scn.shell = 0; sync(); },
+  tdrop() { scn.shells = scn.shells.filter(x => x.id !== scn.shell); scn.shell = 0; sync(); }, stop: stopWatch, fast() { scn.fast = !scn.fast; panel.innerHTML = ""; sync(); },
+  kingnew: newKing, kingon: resumeKing, kstart: startKing, kup: buyKing, enlist, kset() { muster(); go("kset"); }, undo: undoTurn, shell() { tac.arm = !tac.arm; tac.sel = 0; sync(); },
+  new: freshRun, continue: resumeRun, fight: startFight, auto: autoDeploy, recruit, merge, up: buyUp,
+  diff(id) { difficulty = id; store.set("diff", id); sync(); },
+  clear() { chosen = 0; if (scn) { scn.shells = []; scn.shell = 0; } for (const r of roster) r.place = null; sync(); },
+  pick(t) { selected = t; sync(); },
+  qty(q) { buyQty = q; sync(); },
+  setline() { go("setup"); },
+  theme(id) { const t = THEMES.find(x => x.id === id); youColor = t.you; themColor = t.them; themeName = id; saveLook(); paintLook(); sync(); },
+  kmoves(n) { kmoves = +n; store.set("kmoves", n); if (kr && state === "kset") { kr.moves = kmoves; tac.moves = tac.left = kmoves + kr.up.drill; } sync(); },
+  oled(v) { oled = v === "1"; saveLook(); paintLook(); sync(); },
+  art(a) { art = a; saveLook(); sync(); },
+  zoom(z) { userZoom = +z; store.set("zoom", z); sync(); },
+};
+document.addEventListener("click", e => { const b = e.target.closest("[data-act]"); if (b && !b.disabled) { audio(); ACT[b.dataset.act](b.dataset.arg); } });
+sheet.addEventListener("input", e => {
+  if (e.target.id === "addcode") { addText = e.target.value; return; }
+  if (e.target.id === "c-you") youColor = e.target.value; else if (e.target.id === "c-them") themColor = e.target.value; else return;
+  themeName = ""; sheet.querySelectorAll(".sw .on").forEach(b => b.classList.remove("on")); saveLook(); paintLook();
+});
+panel.addEventListener("input", e => { if (e.target.id === "lname") { ed.d.name = e.target.value.slice(0, 28); paintHead(); keepDraft(); return; } if (e.target.id === "sr") shellTime(+e.target.value); });
+document.addEventListener("keydown", e => {
+  if (e.target.id === "addcode" && e.key === "Enter") return addLevel();
+  if (sharing) { if (e.key === "Escape") ACT.unshare(); return; }
+  if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.key !== "Escape") return;
+  if (guideOpen) { if (e.key === "Escape") ACT.guide(); return; }
+  if (e.key === "Escape" || e.key === "p") { if (paused) ACT.resume(); else if (state !== "menu" && state !== "dead" && !["kdead", "kdone", "making"].includes(state) && state !== "sdone") ACT.pause(); }
+  else if (state === "fight" && !paused && "123".includes(e.key)) { const k = Object.keys(AMMO)[e.key - 1]; if (!scn || scnLeft(k) > 0) ACT.ammo(k); }
+  else if (state === "setup" && !paused && e.key >= "1" && e.key <= "5") { const t = YOURS[e.key - 1]; if (unplaced(t).length) ACT.pick(t); }
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden && (state === "fight") && !paused) ACT.pause(); });
+
+/* ───────── Take the king: a board, chess-style moves, no clock and no luck ───────── */
+const COLS = 7, ROWS = 8;
+const ORTH = [[0, -1], [1, 0], [0, 1], [-1, 0]], DIAG = [[1, -1], [1, 1], [-1, 1], [-1, -1]], ALL8 = [...ORTH, ...DIAG];
+const JUMPS = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
+const PIECE = {
+  king:    { name: "King",    hp: 6, how: "Steps 1 square any way" },
+  pike:    { name: "Pike",    hp: 6, how: "Up to 2 squares straight", beats: "cavalry" },
+  sword:   { name: "Sword",   hp: 5, how: "Up to 3 diagonal, or 1 straight", beats: "pike" },
+  bow:     { name: "Bow",     hp: 3, how: "Steps 1, shoots 3 in any line", beats: "sword" },
+  cavalry: { name: "Cavalry", hp: 4, how: "Jumps in an L, like a knight", beats: "bow" },
+};
+const PLURAL = { cavalry: "cavalry", pike: "pikes", sword: "swords", bow: "bows" };
+/* moves = enemy moves per turn, care = how well it protects its units, start/step = enemy count by level,
+   rush = level from which every enemy army gets 2 moves */
+const SKILL = {
+  easy:   { name: "Easy",   moves: 1, care: 0,   start: 2, step: 0.6, rush: 12, note: "One enemy move per turn, and it leaves itself open. Undo as far back as you like." },
+  normal: { name: "Normal", moves: 1, care: 0.5, start: 3, step: 0.7, rush: 8, note: "One enemy move per turn, and it guards its units. Undo within your turn." },
+  hard:   { name: "Hard",   moves: 2, care: 1,   start: 3, step: 0.6, rush: 1, note: "Two enemy moves per turn. Undo within your turn." },
+};
+const KCOST = { pike: 12, sword: 12, bow: 10, cavalry: 14 }, KPAY = { pike: 5, sword: 5, bow: 4, cavalry: 6, king: 10 };
+const KUPS = {
+  shells: ["Shells per level", n => "" + (1 + n), 14, 9],
+  blast:  ["Shell damage", n => "" + (2 + n), 18, 3],
+  armor:  ["Armor", n => "+" + n + " health", 20, 6],
+  king:   ["King's health", n => "" + (6 + 2 * n), 14, 6],
+  bounty: ["Bounty", n => "+" + n * 25 + "% gold", 12, 6],
+  drill:  ["Moves per turn", n => "" + ((kr && kr.moves || 2) + n), 90, 1],
+};
+const ARMY = 9, CAMPROW = 5;
+let tac = null, kr = null, skill = "easy";   // kr = the saved run, tac = the board being played
+const STALL = 12;   // from this turn on, enemy guards come out and attack
+function brain() { const k = SKILL[tac.skill]; return { care: k.care, moves: kr.level >= k.rush ? 2 : k.moves }; }
+const alive = (ps, side) => ps.filter(p => p.hp > 0 && p.side === side);
+const kingOf = (ps, side) => ps.find(p => p.type === "king" && p.side === side && p.hp > 0);
+function at(ps, c, r) { return ps.find(p => p.hp > 0 && p.c === c && p.r === r); }
+function cellZone(c, r) { const m = (tac ? tac.b.map : ed.d.grid)[r][c]; return m === "^" ? 1 : m === "~" ? -1 : 0; }
+function onBoard(c, r) { return c >= 0 && r >= 0 && c < COLS && r < ROWS; }
+/* Everything a piece can do. A move onto an enemy is an attack; bc/br is where the attacker ends up if the target survives. */
+function reach(ps, u) {
+  const out = [], zone = cellZone(u.c, u.r), bog = zone < 0;
+  const slide = (dirs, n, hits = true) => {
+    for (const [dc, dr] of dirs) for (let i = 1; i <= n; i++) {
+      const c = u.c + dc * i, r = u.r + dr * i; if (!onBoard(c, r)) break;
+      const o = at(ps, c, r); if (!o) { out.push({ c, r }); continue; }
+      if (hits && o.side !== u.side) out.push({ c, r, hit: o.id, bc: c - dc, br: r - dr }); break;
+    }
+  };
+  if (u.type === "king") slide(ALL8, 1);
+  else if (u.type === "pike") slide(ORTH, bog ? 1 : 2);
+  else if (u.type === "sword") { slide(DIAG, bog ? 1 : 3); slide(ORTH, 1); }
+  else if (u.type === "cavalry") {
+    if (bog) slide(ORTH, 1);
+    else for (const [dc, dr] of JUMPS) { const c = u.c + dc, r = u.r + dr; if (!onBoard(c, r)) continue; const o = at(ps, c, r); if (!o) out.push({ c, r }); else if (o.side !== u.side) out.push({ c, r, hit: o.id, bc: u.c, br: u.r }); }
+  } else {
+    slide(ALL8, 1, false);
+    for (const [dc, dr] of ALL8) for (let i = 1; i <= (zone > 0 ? 4 : 3); i++) {
+      const c = u.c + dc * i, r = u.r + dr * i; if (!onBoard(c, r)) break;
+      const o = at(ps, c, r); if (!o) continue;
+      if (o.side !== u.side) out.push({ c, r, hit: o.id, bc: u.c, br: u.r, shot: true }); break;   // the first unit in line blocks the shot
+    }
+  }
+  return out;
+}
+function damage(ps, u, m) {
+  const t = ps.find(p => p.id === m.hit), counter = PIECE[u.type].beats === t.type;
+  const flank = (m.bc - t.c) * t.fc + (m.br - t.r) * t.fr <= 0;
+  const braced = t.type !== "pike" && !!coverFrom(t.c, t.r, m.bc, m.br, ps.filter(p => p.type === "pike" && p.side === t.side && p.hp > 0).map(p => [p.c, p.r]), 1.5);
+  const full = 2 + (counter ? 2 : 0) + (flank ? (u.type === "cavalry" ? 2 : 1) : 0) + (m.shot && cellZone(u.c, u.r) > 0 ? 1 : 0), n = braced ? Math.ceil(full * COVER) : full;
+  return { n, flank, counter, braced, spike: u.type === "cavalry" && t.type === "pike" && !flank };
+}
+function act(ps, u, m) {
+  u.fc = Math.sign(m.c - u.c); u.fr = Math.sign(m.r - u.r); if (m.hit) u.done = true;   // attacking ends a unit's turn, moving does not
+  if (!m.hit) { u.c = m.c; u.r = m.r; return null; }
+  const t = ps.find(p => p.id === m.hit), d = damage(ps, u, m);
+  t.hp -= d.n; if (d.spike) u.hp -= 2;
+  if (t.hp <= 0 && !m.shot && u.hp > 0) { u.c = m.c; u.r = m.r; }
+  else { u.c = m.bc; u.r = m.br; t.fc = Math.sign(m.bc - t.c); t.fr = Math.sign(m.br - t.r); }
+  return d;
+}
+function blastCells(c, r) { return [[c, r], ...ORTH.map(([a, b]) => [c + a, r + b])].filter(x => onBoard(...x)); }
+function shellHit(ps, c, r) { const hit = []; for (const [a, b] of blastCells(c, r)) { const t = at(ps, a, b); if (t) { t.hp -= 2 + (kr ? kr.up.blast : 0); hit.push(t); } } return hit; }
+/* Enemy brain: greedy and fully predictable, so the arrows on the board are always exactly what will happen. */
+function judge(ps) {
+  const you = alive(ps, "you"), foe = alive(ps, "foe"), yk = kingOf(ps, "you"), fk = kingOf(ps, "foe");
+  if (!yk) return 1e5; if (!fk) return -1e5;
+  let s = 0;
+  const danger = (from, onto, w, kw, mate) => {
+    const hits = {}; for (const u of from) for (const m of reach(ps, u)) if (m.hit) (hits[m.hit] = hits[m.hit] || []).push(damage(ps, u, m).n);
+    for (const t of onto) { const h = (hits[t.id] || []).sort((a, b) => b - a); if (!h.length) continue;
+      if (t.type === "king") { const two = h[0] + (h[1] || 0); s += two * kw + (two >= t.hp ? mate : 0); } else s += Math.min(h[0], t.hp) * w + (h[0] >= t.hp ? 3 * Math.sign(w) : 0); }
+  };
+  const care = brain().care; if (care) danger(you, foe, -1.6, care < 1 ? 0 : -2, care < 1 ? 0 : -60); danger(foe, you, 0.8, 2, 15);
+  for (const u of you) s -= u.hp * (u === yk ? 7 : 3) + 4;
+  for (const u of foe) {
+    s += u.hp * (u === fk ? 7 : 3) + 4;
+    const far = o => Math.max(Math.abs(o.c - u.c), Math.abs(o.r - u.r)) + 0.1 * (Math.abs(o.c - u.c) + Math.abs(o.r - u.r));
+    if (u === fk) s -= 0.6 * (Math.abs(u.c - u.hc) + Math.abs(u.r - u.hr));
+    else if (u.ai === "hunt") s -= 1.1 * far(yk);
+    else if (u.ai === "adv" || tac.turn >= STALL) s -= 0.7 * Math.min(...you.map(far));
+    else s -= 0.9 * (Math.abs(u.c - u.hc) + Math.abs(u.r - u.hr));
+  }
+  return s;
+}
+const copy = ps => ps.filter(p => p.hp > 0).map(p => ({ id: p.id, type: p.type, side: p.side, ai: p.ai, c: p.c, r: p.r, hc: p.hc, hr: p.hr, fc: p.fc, fr: p.fr, hp: p.hp, done: p.done }));
+function foeReply(from) {
+  let ps = copy(from); const out = []; for (const u of ps) if (u.side === "foe") u.done = false;
+  for (let k = 0; k < brain().moves; k++) {
+    let best = null, bs = judge(ps) + 0.01;
+    if (Math.abs(bs) > 9e4) break;
+    for (const u of alive(ps, "foe")) if (!u.done) for (const m of reach(ps, u)) {
+      const n = copy(ps); act(n, n.find(p => p.id === u.id), m); const s = judge(n); if (s > bs) { bs = s; best = { id: u.id, m, c: u.c, r: u.r, ps: n, dmg: m.hit ? damage(ps, u, m).n : 0 }; }
+    }
+    if (!best) break; ps = best.ps; out.push(best);
+  }
+  return { acts: out, ps };
+}
+/* ── Playing it ── */
+function starText(n) { return `<span class="stars" aria-label="${n} of 3 stars">${"★".repeat(n)}<span class="no">${"★".repeat(3 - n)}</span></span>`; }
+function cx(c) { return (c + 0.5) / COLS; } function cy(r) { return (r + 0.5) / ROWS; }
+function byId(id) { return units.find(u => u.id === id && u.hp > 0); }
+/* ── The run: every level is a random board with a king on each side ── */
+function rollGrid() {
+  const R = n => Math.floor(Math.random() * n), g = Array.from({ length: ROWS }, () => Array(COLS).fill("."));
+  for (const ch of ["^", "~", "^", "~", R(2) ? "^" : "~"]) { let c = R(COLS), r = 1 + R(ROWS - 2); for (let i = 1 + R(3); i > 0; i--) { g[r][c] = ch; const d = ORTH[R(4)]; c = clamp(c + d[0], 0, COLS - 1); r = clamp(r + d[1], 1, ROWS - 2); } }
+  return g.map(x => x.join(""));
+}
+function rollBoard() {
+  const R = n => Math.floor(Math.random() * n), g = rollGrid();
+  const k = SKILL[kr.skill], want = Math.floor(k.start + (kr.level - 1) * k.step), n = Math.min(10, want), foe = [], used = {};
+  const put = (type, rows, ai) => { for (let i = 0; i < 60; i++) { const c = type === "king" ? 2 + R(3) : R(COLS), r = rows[R(rows.length)]; if (!used[c + "," + r]) { used[c + "," + r] = 1; foe.push([type, c, r, ai]); return; } } };
+  put("king", [0], "guard");
+  for (let i = 0; i < n; i++) { const t = kr.level === 1 ? ["sword", "pike", "bow"][(i + kr.seed) % 3] : ["pike", "sword", "bow", "cavalry"][R(4)]; put(t, t === "bow" ? [0, 1] : [1, 2], i === 0 ? "adv" : t === "cavalry" && R(2) ? "hunt" : R(2) ? "adv" : "guard"); }
+  kr.map = g; kr.foe = foe; kr.tough = Math.max(0, Math.floor((want - 8) / 2));
+}
+function foeHp(type) { return PIECE[type].hp + (type === "king" ? Math.min(10, Math.floor(kr.level / 2)) : 0) + kr.tough; }
+function yourHp(type) { return PIECE[type].hp + (type === "king" ? 2 * kr.up.king : kr.up.armor); }
+function seat(u) {   // first free camp square for a new recruit: fighters in front, archers behind
+  const rows = u.type === "bow" ? [6, 7, 5] : u.type === "king" ? [7, 6] : [5, 6, 7];
+  for (const r of rows) for (const c of [3, 2, 4, 1, 5, 0, 6]) if (!kr.roster.some(o => o !== u && o.c === c && o.r === r)) { u.c = c; u.r = r; return; }
+}
+function newKing() {
+  kr = { v: 1, skill, moves: kmoves, level: 1, gold: 0, seed: Math.floor(Math.random() * 1e6), stage: "kset", up: { shells: 0, blast: 0, armor: 0, king: 0, bounty: 0, drill: 0 }, kills: 0, turns: 0, earned: 0, fallen: 0, roster: [], map: null, foe: null, tough: 0, next: 1 };
+  for (const type of ["king", "pike", "sword", "cavalry", "bow"]) { const u = { id: kr.next++, type, c: -1, r: -1 }; kr.roster.push(u); seat(u); }
+  newBest = false; rollBoard(); muster(); go("kset");
+}
+function saveKing() { if (kr && !kr.fixed) store.set("krun", kr); }
+function savedKing() {
+  const k = store.json("krun"), t = Object.keys(PIECE), sq = (c, r) => Number.isInteger(c) && Number.isInteger(r) && onBoard(c, r);
+  return k && k.v === 1 && SKILL[k.skill] && (k.moves === undefined || [1, 2, 3, 4].includes(k.moves)) && ["kset", "kshop"].includes(k.stage) && Number.isFinite(k.level) && Number.isFinite(k.gold) && k.up && Object.keys(KUPS).every(x => Number.isFinite(k.up[x])) &&
+    Array.isArray(k.roster) && k.roster.some(u => u.type === "king") && k.roster.every(u => t.includes(u.type) && sq(u.c, u.r)) && Array.isArray(k.map) && k.map.length === ROWS && k.map.every(m => m.length === COLS) &&
+    Array.isArray(k.foe) && k.foe.some(f => f[0] === "king") && k.foe.every(f => t.includes(f[0]) && sq(f[1], f[2])) ? k : null;
+}
+function resumeKing() { kr = savedKing(); if (!kr) return newKing(); newBest = false; muster(); go(kr.stage); }
+/* Put both armies on the board for the current level. */
+function muster() {
+  scn = null; clearFx(); endAt = 0; nextId = 1;
+  const make = (side, type, c, r, hp, ai, rid) => ({ id: uid(), rid, type, side, ai, c, r, hc: c, hr: r, x: cx(c), y: cy(r), hp, max: hp, fc: 0, fr: side === "you" ? -1 : 1, flash: 0, fade: 0, lunge: 0, done: false, paid: false });
+  units = [...kr.roster.map(u => make("you", u.type, u.c, u.r, yourHp(u.type), "", u.id)), ...kr.foe.map(f => make("foe", f[0], f[1], f[2], foeHp(f[0]), f[3]))];
+  const moves = (kr.moves || 2) + kr.up.drill;
+  tac = { b: { id: (kr.fixed ? kr.map.join("") : kr.seed) + "-" + kr.level, map: kr.map }, skill: kr.skill, turn: 1, moves, left: moves, shells: kr.fixed ? kr.fixed.shells : 1 + kr.up.shells, sel: 0, arm: false, chain: 0, lost: 0, history: [], queue: [], plan: [], doom: false, result: "", memo: {} };
+  readFoe();
+}
+function startKing() { saveKing(); tac.sel = 0; sfx.start(); go("plan"); }
+/* Rearranging the camp before a level: drop on a free square to move, on a friend to swap. */
+function station(u, c, r) {
+  if (r < CAMPROW) { note({ x: cx(c), y: cy(r) }, "Your camp is the bottom 3 rows"); sfx.deny(); return sync(); }
+  const o = at(units, c, r), a = kr.roster.find(x => x.id === u.rid), move = (p, q, c, r) => { p.c = p.hc = q.c = c; p.r = p.hr = q.r = r; p.x = cx(c); p.y = cy(r); };
+  if (o && o !== u) move(o, kr.roster.find(x => x.id === o.rid), u.c, u.r);
+  move(u, a, c, r); tac.sel = 0; readFoe(); sfx.place(); sync();
+}
+function buyKing(k) { const c = kprice(k); if (kr.gold < c || kr.up[k] >= KUPS[k][3]) return; kr.gold -= c; kr.up[k]++; sfx.buy(); sync(); }
+function kprice(k) { return Math.round(KUPS[k][2] * Math.pow(1.6, kr.up[k])); }
+function enlist(type) {
+  if (kr.gold < KCOST[type] || kr.roster.length > ARMY) return;
+  kr.gold -= KCOST[type]; const u = { id: kr.next++, type, c: -1, r: -1 }; kr.roster.push(u); seat(u); sfx.buy(); sync();
+}
+function memo(key, fn) { const k = key + "|" + tac.turn + "|" + tac.left + "|" + tac.history.length + "|" + state; if (!(k in tac.memo)) tac.memo = { ...(Object.keys(tac.memo).length > 40 ? {} : tac.memo), [k]: fn() }; return tac.memo[k]; }
+/* Enemies this unit can hit by stepping first: target id → the step, the damage and whether the step is safe. */
+function lunges(u) {
+  return memo("lunge" + u.id, () => {
+    const out = {}; if (u.done || tac.left < 2) return out;
+    const direct = new Set(reach(units, u).filter(m => m.hit).map(m => m.hit));
+    for (const m of reach(units, u)) if (!m.hit) {
+      const n = copy(units), me = n.find(p => p.id === u.id); act(n, me, m);
+      for (const h of reach(n, me)) if (h.hit && !direct.has(h.hit)) { const d = damage(n, me, h), v = d.n - (d.spike ? 2 : 0); if (!out[h.hit] || v > out[h.hit].v) out[h.hit] = { m, n: d.n, v }; }
+    }
+    return out;
+  });
+}
+function readFoe() { const r = foeReply(units); tac.plan = r.acts; tac.doom = !kingOf(r.ps, "you"); }
+function remember() { tac.history.push(structuredClone({ units: units.filter(u => u.hp > 0), turn: tac.turn, left: tac.left, shells: tac.shells, lost: tac.lost })); }
+function undoTurn() {
+  const h = tac.history.pop(); if (!h || tac.queue.length) return;
+  if (state === "kdead") kr.turns -= tac.turn;
+  units = h.units; for (const u of units) { u.x = cx(u.c); u.y = cy(u.r); }
+  Object.assign(tac, { turn: h.turn, left: h.left, shells: h.shells, lost: h.lost, sel: 0, chain: 0, memo: {}, arm: false, result: "" });
+  endAt = 0; clearFx(); readFoe(); saveKing(); go("plan");
+}
+/* The queue animates one step at a time: { u, x, y, dur, end } glides a unit, then runs end(). */
+function glide(u, x, y, dur, end) { tac.queue.push({ u, x, y, dur, end, t: 0 }); }
+function perform(u, m) {
+  const color = u.side === "you" ? youColor : themColor;
+  if (!m.hit) { glide(u, cx(m.c), cy(m.r), 0.2, () => { act(units, u, m); sfx.place(); }); return; }
+  const t = units.find(p => p.id === m.hit);
+  const land = () => {
+    const d = act(units, u, m), text = "−" + d.n + (d.flank ? " flank" : "");
+    t.flash = 0.14; spawnSparks(t.x, t.y, color, 12, 0.35); shake = Math.max(shake, 0.35); note(t, text);
+    if (d.spike) { u.flash = 0.14; note(u, "−2 on pikes"); }
+    fallen(); sfx.clash(); if (u.hp > 0) tac.queue.unshift({ u, x: cx(u.c), y: cy(u.r), dur: 0.14, t: 0 });
+  };
+  if (m.shot) { shots.push({ x: u.x, y: u.y, tx: t.x, ty: t.y, t: 0, color }); sfx.arrow(); glide(u, u.x, u.y, 0.15, land); }
+  else glide(u, u.x + (t.x - u.x) * 0.8, u.y + (t.y - u.y) * 0.8, 0.17, land);
+}
+function fallen() { for (const u of units) if (u.hp <= 0 && !u.paid) { u.paid = true; if (u.side === "you" && u.type !== "king") tac.lost++; spawnSparks(u.x, u.y, u.side === "you" ? youColor : themColor, 14, 0.32); sfx.fall(u.side); } }
+function yourMove(u, m) {
+  if (!tac.left || u.done) { note(u, tac.left ? "Already attacked" : "No moves left"); sfx.deny(); return; }
+  remember(); tac.left--; tac.sel = 0; tac.last = u.id; tac.plan = []; perform(u, m); tac.queue.push({ dur: 0.12, t: 0, end: afterMove }); sync();
+}
+function fireShell(c, r) {
+  remember(); tac.left--; tac.last = 0; tac.shells--; tac.arm = false; tac.plan = [];
+  strikes.push({ x: cx(c), y: cy(r), r: 1.4 / COLS, t: 0 }); spawnSparks(cx(c), cy(r), youColor, 22, 0.5); shake = 1; sfx.boom(1);
+  for (const t of shellHit(units, c, r)) { t.flash = 0.18; note(t, "−" + (2 + kr.up.blast)); }
+  fallen(); tac.queue.push({ dur: 0.35, t: 0, end: afterMove }); sync();
+}
+function decide(out) { tac.result = out; won = out === "won"; endAt = now + 1.05; banner = won ? "King taken" : "King lost"; won ? sfx.win() : sfx.lose(); $("live").textContent = banner; sync(); }
+function verdict() { return !kingOf(units, "you") ? "lost" : !kingOf(units, "foe") ? "won" : ""; }
+function afterMove() {
+  const v = verdict(); if (v) return decide(v);
+  readFoe();
+  if (tac.chain) {   // second half of a move-then-attack
+    const u = byId(tac.chain.id), m = u && reach(units, u).find(m => m.hit === tac.chain.hit); tac.chain = 0; if (m) return yourMove(u, m);
+  }
+  const u = byId(tac.last); if (u && !u.done && tac.left && reach(units, u).some(m => m.hit)) tac.sel = u.id;   // it can attack now, so keep it selected
+  sync();
+}
+function endTurn() {
+  if (tac.queue.length || endAt) return;
+  remember(); tac.sel = 0; tac.arm = false; tac.left = 0;
+  const acts = tac.plan; tac.plan = [];
+  const next = i => {
+    const v = verdict(); if (v) return decide(v);
+    if (i >= acts.length) { tac.turn++; tac.left = tac.moves; for (const u of units) u.done = false; tac.memo = {}; if (tac.skill !== "easy") tac.history = []; readFoe(); return sync(); }
+    const u = byId(acts[i].id); if (u) perform(u, acts[i].m); tac.queue.push({ dur: 0.16, t: 0, end: () => next(i + 1) });
+  };
+  tac.queue.push({ dur: 0.1, t: 0, end: () => next(0) }); sync();
+}
+function tacTick(dt) {
+  for (const u of units) { u.flash = Math.max(0, u.flash - dt); if (u.hp <= 0) u.fade += dt; }
+  units = units.filter(u => u.hp > 0 || u.fade < 0.35);
+  if (endAt) { if (now >= endAt) { banner = ""; endBattle(); } return; }
+  const q = tac.queue[0]; if (!q) return;
+  if (!q.t && q.u) { q.x0 = q.u.x; q.y0 = q.u.y; }
+  q.t += dt; const k = Math.min(1, q.t / q.dur), e = 1 - Math.pow(1 - k, 3);
+  if (q.u) { q.u.x = q.x0 + (q.x - q.x0) * e; q.u.y = q.y0 + (q.y - q.y0) * e; }
+  if (k >= 1) { tac.queue.shift(); if (q.end) q.end(); }
+}
+function tacBusy() { return !!tac && (tac.queue.length > 0 || endAt > 0 || units.some(u => u.hp <= 0 || u.flash > 0)); }
+function award(key, id, n) { const all = store.json(key) || {}; if (n > (all[id] || 0)) { all[id] = n; store.set(key, all); } }
+function endBattle() {
+  endAt = 0; kr.turns += tac.turn;
+  if (kr.fixed) { if (tac.result === "won" && kr.src.kind === "list") award("klevels", levelKey(kr.fixed.id, kr.moves), kGoals().filter(g => g[1]).length); return go("kdone"); }
+  if (tac.result !== "won") { recordKing(); store.del("krun"); return go("kdead"); }
+  const left = alive(units, "foe").map(u => u.type), dead = kr.foe.map(f => f[0]); for (const t of left) dead.splice(dead.indexOf(t), 1);
+  const quick = Math.max(0, 8 - tac.turn); kr.earned = Math.round(dead.reduce((n, t) => n + KPAY[t], 0) * (1 + kr.up.bounty * 0.25)) + quick; kr.quick = quick; kr.gold += kr.earned; kr.kills += dead.length; kr.fallen = tac.lost;
+  const alivers = new Set(alive(units, "you").map(u => u.rid)); kr.roster = kr.roster.filter(u => alivers.has(u.id));
+  kr.level++; kr.stage = "kshop"; recordKing(); rollBoard(); muster(); go("kshop");
+}
+const bestKey = (k, n) => (n || 2) === 2 ? k : k + n;   // bests are kept per number of moves, so they stay comparable
+const levelKey = (id, n) => (n || 2) === 2 ? id : id + ":" + n;   // level stars are kept per number of moves too
+function recordKing() { const key = bestKey(kr.skill, kr.moves); if (kr.level < 2) return; const all = store.json("kbest") || {}; if (kr.level > (all[key] || 0)) { all[key] = kr.level; store.set("kbest", all); newBest = true; } }
+function goalList(g) { return `<ul class="goals">${g.map(x => `<li class="${x[1] ? "" : "miss"}"><span class="stars">${x[1] ? "★" : '<span class="no">★</span>'}</span>${x[0]}</li>`).join("")}</ul>`; }
+function kingShop() {
+  const ups = Object.keys(KUPS).map(k => { const [name, show, , max] = KUPS[k], n = kr.up[k], m = n >= max, c = kprice(k); return btn("kup", k, `<span>${name}</span><span class="money">${m ? "Max" : c}</span><small>${show(n)}${m ? "" : " → " + show(n + 1)}</small>`, "", m || kr.gold < c); }).join("");
+  const size = kr.roster.length - 1, full = size >= ARMY;
+  const rows = Object.keys(KCOST).map(t => `<div class="unit"><div class="disc">${glyph(t)}</div><div><b>${PIECE[t].name}</b><span class="own">${kr.roster.filter(u => u.type === t).length || ""}</span><small>${PIECE[t].how}. Beats ${PLURAL[PIECE[t].beats]}.</small></div>
+      <div class="acts">${btn("enlist", t, `<span class="money">${KCOST[t]}</span>`, "buy", full || kr.gold < KCOST[t], `aria-label="Recruit ${PIECE[t].name} for ${KCOST[t]} gold"`)}</div></div>`).join("");
+  const foes = ["pike", "sword", "bow", "cavalry"].map(t => [t, kr.foe.filter(f => f[0] === t).length]).filter(x => x[1]);
+  return [`<div class="stack"><h2>King taken</h2><p><span class="money">+${kr.earned}</span> gold${kr.quick ? `, ${kr.quick} of it for speed` : ""}. ${kr.fallen ? kr.fallen + (kr.fallen > 1 ? " units" : " unit") + " lost" : "No losses"}. Survivors heal in full.</p></div>
+    <div class="stack"><h3>Next level</h3>${kr.level === SKILL[kr.skill].rush && kr.level > 1 ? '<p class="warn">From here on, the enemy gets 2 moves a turn.</p>' : ""}<div class="foes">${foes.map(([t, n]) => `<span>${glyph(t)}${n} ${PIECE[t].name}</span>`).join("")}</div></div>
+    <div class="stack lg"><div class="between"><h3>Recruit</h3><span class="own">${full ? "Army full" : size + " of " + ARMY + " units"}</span></div>${rows}</div>
+    <div class="stack"><h3>Upgrades</h3><div class="ups">${ups}</div></div>`, btn("kset", "", "Set the board", "primary")];
+}
+function kingDead() {
+  const b = (store.json("kbest") || {})[bestKey(kr.skill, kr.moves)] || 0;
+  return [`<div class="stack"><h2>Your king fell at level ${kr.level}</h2><p>${newBest ? "New best on " + SKILL[kr.skill].name + "." : "Best on " + SKILL[kr.skill].name + (b > 1 ? ": level " + b + "." : ": none yet. Beat level 1 to set one.")}</p></div>
+    <dl class="stats"><div><dt>Kings</dt><dd>${kr.level - 1}</dd></div><div><dt>Kills</dt><dd>${kr.kills}</dd></div><div><dt>Turns</dt><dd>${kr.turns}</dd></div></dl>`,
+    (kr.skill === "easy" && tac.history.length ? btn("undo", "", "Undo and keep playing", "primary") + `<div class="row">${btn("kingnew", "", "New run", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>` : btn("kingnew", "", "New run", "primary") + btn("menu", "", "Menu", "quiet"))];
+}
+function setPanel() {
+  const u = byId(tac.sel), p = u && PIECE[u.type];
+  panel.innerHTML = `<p class="role wrap">${u ? `<b>${u.side === "foe" ? "Enemy " + p.name.toLowerCase() : p.name}</b> ${p.how}. ${u.side === "you" ? "Tap a camp square to place it, or a friend to swap." : p.beats ? "Beats " + PLURAL[p.beats] + "." : "Take him to win the level."}` : kr.level === 1 ? "Take their king, keep yours. Drag your units around the bottom 3 rows, then start. You move first." : "Drag your units around the bottom 3 rows. Tap an enemy to see its moves."}</p>
+    ${kr.fixed || kr.level === 1 ? seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kr.moves || 2)) : ""}
+    <div class="row push">${btn("kstart", "", kr.fixed ? "Start" : "Start level " + kr.level, "primary")}</div>`;
+}
+function planPanel() {
+  const u = byId(tac.sel), p = u && PIECE[u.type], busy = tac.queue.length > 0 || endAt > 0, z = u ? cellZone(u.c, u.r) : 0;
+  const text = busy ? "" : tac.arm ? "Tap a square. A shell does " + (2 + kr.up.blast) + " damage there and to the 4 squares beside it, friends included." :
+    u ? `<b>${u.side === "foe" ? "Enemy " + p.name.toLowerCase() : p.name}</b> ${z < 0 ? "Stuck in the bog: 1 square only." : p.how + (z > 0 && u.type === "bow" ? ", 4 from this hill" : "") + "."} ${p.beats ? "Beats " + PLURAL[p.beats] + "." : ""}${u.side === "you" && Object.keys(lunges(u)).length ? " Dashed: move, then attack." : ""}` :
+    tac.doom ? '<b class="warn">Your king falls next turn.</b> Block, move him, or hit first.' : kr.level === 1 && tac.turn === 1 && tac.left === tac.moves ? (tac.moves > 1 ? "One unit can move and then attack, or split your moves between units. Attacking ends that unit's turn." : "You have 1 move a turn, so move a unit or attack with one.") : tac.left ? "Turn " + tac.turn + ". " + (tac.turn === STALL ? "Their guards are coming out. " : "") + "Tap a unit to see its moves. Arrows show the enemy's reply." : "Check the arrows, then end your turn.";
+  panel.innerHTML = `<p class="role wrap">${text}</p>
+    <div class="orders"><span class="pips" aria-label="${tac.left} moves left">${[...Array(tac.moves)].map((_, i) => `<i class="${i < tac.left ? "" : "used"}"></i>`).join("")}<span>${tac.left} ${tac.left === 1 ? "move" : "moves"}</span></span>
+      ${btn("undo", "", "Undo", "", busy || !tac.history.length)}${btn("shell", "", "Shell " + tac.shells, tac.arm ? "on" : "", busy || !tac.shells || !tac.left, `aria-pressed="${tac.arm}"`)}</div>
+    <div class="row push">${btn("endturn", "", "End turn", tac.left && !busy ? "calm" : "primary", busy)}</div>`;
+}
+function cellOf(p) { return { c: clamp(Math.floor(p.x * COLS), 0, COLS - 1), r: clamp(Math.floor(p.y * ROWS), 0, ROWS - 1) }; }
+function planDown(p, id) {
+  if (drag || tac.queue.length || endAt) return;
+  const { c, r } = cellOf(p), o = at(units, c, r), sel = byId(tac.sel);
+  if (state === "kset" && sel && sel.side === "you" && o !== sel && !(o && o.side === "foe")) return station(sel, c, r);
+  if (tac.arm) return fireShell(c, r);
+  if (o && o.side === "you") { const again = tac.sel === o.id; tac.sel = o.id; drag = { plan: true, unit: o, id, from: p, moved: false, again }; return sync(); }
+  const m = sel && sel.side === "you" && reach(units, sel).find(m => m.c === c && m.r === r);
+  if (m) return yourMove(sel, m);
+  const two = sel && sel.side === "you" && o && lunges(sel)[o.id];
+  if (two) { tac.chain = { id: sel.id, hit: o.id }; return yourMove(sel, two.m); }
+  tac.sel = o ? o.id : 0; sync();
+}
+function planUp(p) {
+  const d = drag; drag = null; if (!p || !byId(d.unit.id)) return sync();
+  if (d.moved && state === "kset") { const { c, r } = cellOf(p); return station(d.unit, c, r); }
+  if (d.moved) { const { c, r } = cellOf(p), o = at(units, c, r), two = o && lunges(d.unit)[o.id]; if (two) { tac.chain = { id: d.unit.id, hit: o.id }; return yourMove(d.unit, two.m); } }
+  if (d.moved) { const { c, r } = cellOf(p), m = reach(units, d.unit).find(m => m.c === c && m.r === r); if (m) return yourMove(d.unit, m); }
+  else if (d.again) tac.sel = 0;
+  sync();
+}
+function arrow(a, b, color, dash) {
+  const dx = (b.x - a.x) * W, dy = (b.y - a.y) * H, d = Math.hypot(dx, dy); if (d < 8) return;
+  const h = 11 * pxScale(), ex = b.x * W, ey = b.y * H;
+  ctx.strokeStyle = ctx.fillStyle = color; ctx.lineCap = "round"; ctx.lineWidth = 3; ctx.setLineDash(dash ? [2, 8] : []);
+  ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(ex - dx / d * h * 0.4, ey - dy / d * h * 0.4); ctx.stroke(); ctx.setLineDash([]);
+  ctx.save(); ctx.translate(ex, ey); ctx.rotate(Math.atan2(dy, dx)); ctx.beginPath(); ctx.moveTo(h * 0.6, 0); ctx.lineTo(-h * 0.6, -h * 0.65); ctx.lineTo(-h * 0.6, h * 0.65); ctx.fill(); ctx.restore();
+}
+function cellBox(c, r, inset) { const w = W / COLS, h = H / ROWS; ctx.beginPath(); ctx.roundRect(c * w + inset, r * h + inset, w - inset * 2, h - inset * 2, 8); }
+/* Squares where an enemy could hit this unit next turn, counting move-then-attack when the enemy has 2 moves. Assumes nobody else moves. */
+function risky(u) {
+  return memo("risk" + u.id, () => {
+    const bad = new Set(), two = brain().moves > 1;
+    for (const m of reach(units, u)) {
+      const n = copy(units), me = n.find(p => p.id === u.id); act(n, me, m); if (me.hp <= 0) continue;
+      const can = f => reach(n, f).some(x => x.hit === me.id);
+      if (alive(n, "foe").some(f => { if (can(f)) return true; if (!two) return false; const c = f.c, r = f.r; for (const x of reach(n, f)) if (!x.hit) { f.c = x.c; f.r = x.r; const y = can(f); f.c = c; f.r = r; if (y) return true; } return false; })) bad.add(me.c + "," + me.r);
+    }
+    return bad;
+  });
+}
+function drawBoard() {
+  if (state !== "plan" && state !== "kset") return;
+  if (state === "kset") {
+    ctx.strokeStyle = hexA(youColor, 0.75); ctx.lineWidth = 2; ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.moveTo(0, CAMPROW / ROWS * H); ctx.lineTo(W, CAMPROW / ROWS * H); ctx.stroke(); ctx.setLineDash([]);
+    const u = byId(tac.sel); if (u && u.side === "you") { for (let r = CAMPROW; r < ROWS; r++) for (let c = 0; c < COLS; c++) { cellBox(c, r, 3); ctx.fillStyle = hexA(youColor, 0.14); ctx.fill(); } cellBox(u.c, u.r, 2); ctx.strokeStyle = "#f6f2f8"; ctx.lineWidth = 2; ctx.stroke(); return; }
+  }
+  const sel = byId(tac.sel);
+  if (sel) {
+    const col = sel.side === "you" ? youColor : themColor, dim = sel.side === "you" && (sel.done || !tac.left) ? 0.4 : 1;
+    cellBox(sel.c, sel.r, 2); ctx.strokeStyle = "#f6f2f8"; ctx.lineWidth = 2; ctx.stroke();
+    for (const m of reach(units, sel)) { cellBox(m.c, m.r, 3); ctx.fillStyle = hexA(col, (m.hit ? 0.42 : 0.2) * dim); ctx.fill(); if (m.hit) { ctx.strokeStyle = hexA(col, dim); ctx.lineWidth = 2.5; ctx.stroke(); } }
+    if (sel.side === "you" && !sel.done && tac.left) for (const at of risky(sel)) {
+      const [c, r] = at.split(",").map(Number), x = c * W / COLS + 5, y = (r + 1) * H / ROWS - 5, q = Math.min(W / COLS, H / ROWS) * 0.26; ctx.fillStyle = "#ff6b62"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + q, y); ctx.lineTo(x, y - q); ctx.fill();
+    }
+    if (sel.side === "you") for (const id of Object.keys(lunges(sel))) { const t = byId(+id); if (!t) continue; cellBox(t.c, t.r, 3); ctx.strokeStyle = youColor; ctx.lineWidth = 2.5; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  if (tac.arm && pointer) { const k = cellOf(pointer); for (const [c, r] of blastCells(k.c, k.r)) { cellBox(c, r, 3); ctx.fillStyle = hexA(youColor, 0.3); ctx.fill(); } }
+  if (!(sel && sel.side === "you")) for (const a of tac.plan) {
+    const from = { x: cx(a.c), y: cy(a.r) }, to = { x: cx(a.m.c), y: cy(a.m.r) };
+    if (!a.m.hit) { cellBox(a.m.c, a.m.r, 3); ctx.strokeStyle = hexA(themColor, 0.55); ctx.lineWidth = 2; ctx.stroke(); }
+    arrow(from, a.m.hit ? { x: from.x + (to.x - from.x) * 0.8, y: from.y + (to.y - from.y) * 0.8 } : to, hexA(themColor, 0.85), a.m.shot);
+  }
+}
+function drawBoardTop() {
+  if ((state !== "plan" && state !== "kset") || tac.queue.length) return;
+  const sel = byId(tac.sel), size = 14, tag = (c, r, n, col) => label("−" + n, cx(c) * W + W / COLS * 0.3, cy(r) * H - H / ROWS * 0.22, size, col);
+  if (sel && !sel.done && state === "plan") {
+    for (const m of reach(units, sel)) if (m.hit) tag(m.c, m.r, damage(units, sel, m).n, "#f6f2f8");
+    if (sel.side === "you") for (const [id, x] of Object.entries(lunges(sel))) { const t = byId(+id); if (t) tag(t.c, t.r, x.n, "#f6f2f8"); }
+  }
+  if (!(sel && sel.side === "you")) for (const a of tac.plan) if (a.m.hit) tag(a.m.c, a.m.r, a.dmg, "#ff9a92");
+  if (drag && drag.moved && pointer) { ctx.globalAlpha = 0.7; token(pointer.x, pointer.y, drag.unit.type, "you"); ctx.globalAlpha = 1; }
+}
+
+/* ───────── Puzzles: a fixed army, a fixed enemy, one condition. Same real-time fight as Endless. ───────── */
+/* s = { lost, powder, time, dead(type), left(type) }. fail ends the attempt at once; win (optional) ends it early.
+   watch = plan first, then press Go and watch: shells are placed with a landing time, kegs explode when a blast reaches them. */
+const PUZZLES = [
+  { id: "waves", watch: true, name: "Two waves", seed: 119, goal: "Beat both waves", brief: "Riders come first, brutes last. Time a shell for each.", you: ["pike", "sword", "bow"], shells: 2,
+    kegs: [[.24, .5], [.4, .52], [.44, .25], [.6, .25]],
+    foe: [["rider", .15, .2], ["rider", .32, .2], ["rider", .5, .2], ["rider", .62, .14], ["brute", .4, .08], ["brute", .6, .08], ["brute", .5, .03]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "bridge", watch: true, name: "Burn the bridge", seed: 383, goal: "Drop 4 of them in the river", brief: "A blast takes the bridge down, with everyone on it.", you: ["pike", "sword"], shells: 1, wall: { y: 0.42, kind: "river", gaps: [0.5] },
+    kegs: [],
+    foe: [["grunt", 0.13, 0.2], ["grunt", 0.33, 0.2], ["grunt", 0.42, 0.2], ["grunt", 0.62, 0.2], ["grunt", 0.65, 0.2], ["grunt", 0.83, 0.2], ["brute", 0.28, 0.08]], win: s => s.drowned >= 4, stars: [["Lose no one", s => s.lost === 0], ["Drop 5 of them", s => s.drowned >= 5]] },
+  { id: "trail", watch: true, name: "Powder trail", seed: 53, goal: "Beat them all with one shell", brief: "One keg sets off the rest. Time it.", you: ["pike", "bow"], shells: 1,
+    kegs: [[0.2, 0.43], [0.29, 0.42], [0.55, 0.48], [0.69, 0.44], [0.79, 0.48]],
+    foe: [["grunt", 0.1, 0.2], ["grunt", 0.37, 0.2], ["grunt", 0.55, 0.2], ["grunt", 0.7, 0.2], ["grunt", 0.88, 0.2], ["grunt", 0.24, 0.12], ["grunt", 0.5, 0.12], ["grunt", 0.75, 0.12], ["brute", 0.34, 0.06], ["brute", 0.58, 0.06]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "domino", watch: true, name: "Dominoes", seed: 135, goal: "Defeat every enemy", brief: "The fuse runs one way. So do they.", you: ["hound", "hound"], shells: 1,
+    kegs: [[0.51, 0.31], [0.44, 0.37], [0.53, 0.45], [0.39, 0.59]],
+    foe: [["rider", 0.37, 0.2], ["grunt", 0.61, 0.2], ["grunt", 0.35, 0.13], ["grunt", 0.65, 0.13], ["brute", 0.58, 0.06], ["grunt", 0.53, 0.15]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "gate", watch: true, name: "One at a time", seed: 243, goal: "Defeat every enemy", brief: "The gate holds the big ones back. A blast opens it.", you: ["pike", "sword", "pike"], shells: 1, wall: { y: 0.29, kind: "wall", gaps: [0.5] },
+    kegs: [[0.41, 0.41], [0.6, 0.39]],
+    foe: [["grunt", 0.13, 0.38], ["grunt", 0.34, 0.36], ["grunt", 0.66, 0.36], ["grunt", 0.84, 0.38], ["brute", 0.42, 0.14], ["brute", 0.63, 0.14]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "stampede", watch: true, name: "Stampede", seed: 48, goal: "Defeat every enemy", brief: "Riders stop dead when they hit a pike.", you: ["sword", "pike", "bow"], shells: 1,
+    kegs: [[0.21, 0.57], [0.43, 0.53], [0.64, 0.5], [0.76, 0.56], [0.12, 0.54]],
+    foe: [["rider", 0.08, 0.2], ["rider", 0.2, 0.17], ["rider", 0.43, 0.2], ["rider", 0.58, 0.2], ["rider", 0.62, 0.17], ["rider", 0.94, 0.2], ["rider", 0.57, 0.08], ["rider", 0.88, 0.06], ["shot", 0.15, 0.13], ["rider", 0.2, 0.08]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "bait2", watch: true, name: "Bait", seed: 33, goal: "Bring down the captain and his brutes", brief: "Lure them to the kegs.", you: ["pike", "hound", "bow"], shells: 1,
+    kegs: [[.2, .37], [.34, .39], [.22, .47], [.36, .49]],
+    foe: [["captain", .56, .12], ["brute", .46, .16], ["brute", .66, .16]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "crossfire", watch: true, name: "Crossfire", seed: 191, goal: "Defeat every enemy", brief: "Archers stop to shoot. Choose where they stop.", you: ["pike", "cavalry", "hound"], shells: 1,
+    kegs: [[0.27, 0.34], [0.47, 0.38], [0.56, 0.37], [0.76, 0.41]],
+    foe: [["shot", 0.17, 0.1], ["shot", 0.39, 0.07], ["shot", 0.45, 0.1], ["shot", 0.59, 0.07], ["shot", 0.81, 0.1], ["grunt", 0.39, 0.22], ["grunt", 0.58, 0.22]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "detour", watch: true, name: "Detour", seed: 209, goal: "Defeat every enemy", brief: "Close one road and they all take the other.", you: ["pike", "sword", "pike"], shells: 2, wall: { y: 0.4, kind: "river", gaps: [0.25, 0.75] },
+    kegs: [[0.63, 0.49], [0.76, 0.54], [0.84, 0.63]],
+    foe: [["grunt", 0.13, 0.2], ["grunt", 0.42, 0.2], ["grunt", 0.57, 0.2], ["grunt", 0.67, 0.2], ["grunt", 0.9, 0.2], ["brute", 0.36, 0.1], ["brute", 0.78, 0.1], ["brute", 0.32, 0.15]], stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] },
+  { id: "last", watch: true, name: "Last stand", seed: 43, goal: "Defeat every enemy", brief: "Everything at once. You have three shells.", you: ["pike", "cavalry", "bow", "hound"], shells: 3, wall: { y: 0.42, kind: "river", gaps: [0.28, 0.72] },
+    kegs: [[0.24, 0.56], [0.37, 0.55], [0.64, 0.29], [0.84, 0.27]],
+    foe: [["rider", 0.15, 0.2], ["rider", 0.56, 0.2], ["grunt", 0.65, 0.2], ["brute", 0.16, 0.08], ["brute", 0.77, 0.08], ["captain", 0.53, 0.06]], stars: [["Lose two units at most", s => s.lost <= 2], ["Lose one unit at most", s => s.lost <= 1]] },
+];
+const PLANS = {"waves":[[[0.319,0.725,"hold"],[0.734,0.898,"auto"],[0.189,0.93,"hold"]],[[0.4,0.52,4],[0.6,0.25,8]]],"bridge":[[[0.516,0.914,"auto"],[0.556,0.764,"charge"]],[[0.5,0.42,4.75]]],"trail":[[[0.359,0.791,"hold"],[0.182,0.793,"auto"]],[[0.29,0.42,5.25]]],"domino":[[[0.834,0.852,"auto"],[0.712,0.888,"auto"]],[[0.44,0.37,1.75]]],"gate":[[[0.524,0.721,"auto"],[0.394,0.848,"auto"],[0.165,0.71,"auto"]],[[0.6,0.39,3.5]]],"stampede":[[[0.223,0.904,"charge"],[0.808,0.697,"auto"],[0.772,0.806,"charge"]],[[0.76,0.56,3.25]]],"bait2":[[[0.216,0.74,"hold"],[0.157,0.819,"hold"],[0.366,0.736,"hold"]],[[0.2,0.37,10.5]]],"crossfire":[[[0.663,0.827,"charge"],[0.103,0.832,"hold"],[0.227,0.792,"hold"]],[[0.47,0.38,7.75]]],"detour":[[[0.451,0.788,"charge"],[0.224,0.897,"charge"],[0.286,0.81,"auto"]],[[0.76,0.54,5.5],[0.84,0.63,5.25]]],"last":[[[0.841,0.743,"hold"],[0.665,0.671,"charge"],[0.08,0.817,"charge"],[0.287,0.697,"hold"]],[[0.37,0.55,3.25],[0.28,0.42,1.75],[0.64,0.29,8.75]]]};
+for (const p of PUZZLES) if (PLANS[p.id]) { const [you, shells] = PLANS[p.id]; p.sol = { you: p.you.map((type, i) => ({ type, x: you[i][0], y: you[i][1], stance: you[i][2] })), shells: shells.map(([x, y, t]) => ({ x, y, t })) }; }
+let scn = null;
+function scnView() {
+  return { drowned: scn.drowned, shells: scn.shells.length, lost: scn.lost, powder: scn.used.powder, time: scn.t, dead: t => !units.some(u => u.side === "foe" && u.type === t && u.hp > 0), left: t => units.filter(u => u.side === "you" && u.type === t && u.hp > 0).length };
+}
+const newScn = (p, src) => ({ p, src, shells: [], shell: 0, arm: false, kegs: [], wall: null, drowned: 0, last: null, trace: null, fast: false, msg: "", fails: 0, peek: false, lost: 0, t: 0, acc: 0, used: { powder: 0, smoke: 0, rally: 0 }, won: false });
+function beginScn(p, src) {
+  tac = null; kr = null; clearFx(); nextId = 1; units = []; chosen = 0; gold = 0; level = 1; rank = { size: 0, damage: 0, time: 0, gold: 0 };
+  scn = newScn(p, src); roster = p.you.map(type => ({ id: uid(), type, place: null, mult: 1 })); incoming = p.foe.map(f => f[0]); selected = roster[0].type; resetPlan(); go("setup");
+}
+function startPuzzle(i) { beginScn(PUZZLES[i], { kind: "list", i }); }
+/* ── Rivers and walls: a band across the field that units can only pass at a bridge or an open gate ──
+   p.wall = { y, kind: "river" | "wall", gaps: [x, …] }. A blast drops a bridge, with everyone on it, and blows a gate open. */
+const BAND = 0.032, GAP = 0.075;
+function route(u, to) {
+  const w = scn.wall, a = u.y - w.y, side = Math.sign(to.y - w.y) || 1, inBand = Math.abs(a) <= BAND, open = w.gaps.filter(g => g.open);
+  if (inBand) { const g = open.find(g => Math.abs(u.x - g.x) <= GAP); return g ? { x: g.x, y: w.y + side * (BAND + 0.03) } : to; }
+  if (Math.sign(a) === side) return to;
+  let b = null, bs = 1e9; for (const g of open) { const s = Math.abs(u.x - g.x) + Math.abs(to.x - g.x); if (s < bs) { bs = s; b = g; } }
+  if (!b) return null;
+  return Math.abs(u.x - b.x) > 0.035 ? { x: b.x, y: w.y + Math.sign(a) * (BAND + 0.022) } : { x: b.x, y: w.y - Math.sign(a) * (BAND + 0.03) };
+}
+function holdBanks() {
+  const w = scn.wall;
+  for (const u of units) {
+    if (u.hp <= 0) continue; const a = u.y - w.y; if (!u.bank) u.bank = Math.sign(a) || 1;
+    if (Math.abs(a) > BAND) { if (Math.sign(a) !== u.bank && !w.gaps.some(g => g.open && Math.abs(u.x - g.x) < GAP + 0.03)) u.y = w.y + u.bank * (BAND + 0.001); else u.bank = Math.sign(a); continue; }
+    const g = w.gaps.find(g => g.open && Math.abs(u.x - g.x) <= GAP + 0.02);
+    if (g) u.x = clamp(u.x, g.x - GAP + 0.02, g.x + GAP - 0.02); else u.y = w.y + u.bank * (BAND + 0.001);
+  }
+}
+function blastGaps(p, rad) {
+  const w = scn.wall; if (!w) return;
+  for (const g of w.gaps) if (dist({ x: g.x, y: w.y }, p) <= rad + 0.02) {
+    if (w.kind === "wall") { if (!g.open) { g.open = true; note({ x: g.x, y: w.y }, "Gate open"); } }
+    else if (g.open) {
+      g.open = false; let n = 0;
+      for (const u of units) if (u.hp > 0 && Math.abs(u.y - w.y) <= BAND + 0.012 && Math.abs(u.x - g.x) <= GAP + 0.01) { u.hp = 0; u.drowned = true; if (u.side === "foe") { scn.drowned++; n++; } }
+      note({ x: g.x, y: w.y }, n ? n + " in the river" : "Bridge down");
+    }
+  }
+}
+function drawBand(w, top) {
+  const y = w.y * H, h = BAND * H, gw = GAP * W; ctx.save();
+  if (w.kind === "river") {
+    ctx.fillStyle = "#1c4a6e"; ctx.fillRect(0, y - h, W, h * 2); ctx.strokeStyle = "rgba(150,205,240,.45)"; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (const o of [-0.4, 0.35]) for (let x = (o > 0 ? 18 : 0); x < W; x += 36) { ctx.moveTo(x, y + h * o); ctx.quadraticCurveTo(x + 6, y + h * o - 4, x + 12, y + h * o); } ctx.stroke();
+    ctx.strokeStyle = "rgba(150,205,240,.7)"; ctx.beginPath(); ctx.moveTo(0, y - h); ctx.lineTo(W, y - h); ctx.moveTo(0, y + h); ctx.lineTo(W, y + h); ctx.stroke();
+  } else {
+    ctx.fillStyle = "#6c6673"; ctx.fillRect(0, y - h * 0.72, W, h * 1.44); ctx.strokeStyle = "rgba(20,16,26,.55)"; ctx.lineWidth = 1.5; ctx.strokeRect(-2, y - h * 0.72, W + 4, h * 1.44); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y);
+    for (let x = 0, i = 0; x < W; x += 22, i++) { ctx.moveTo(x, y - h * 0.72); ctx.lineTo(x, y); ctx.moveTo(x + 11, y); ctx.lineTo(x + 11, y + h * 0.72); } ctx.stroke();
+  }
+  for (const g of w.gaps) {
+    const x = g.x * W;
+    if (w.kind === "river") {
+      if (g.open) { ctx.fillStyle = "#a9794a"; ctx.fillRect(x - gw, y - h * 1.25, gw * 2, h * 2.5); ctx.strokeStyle = "#5b3a1d"; ctx.lineWidth = 1.5; ctx.beginPath(); for (let k = -1; k <= 1.01; k += 0.25) { ctx.moveTo(x + gw * k, y - h * 1.25); ctx.lineTo(x + gw * k, y + h * 1.25); } ctx.stroke(); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - gw, y - h * 1.25); ctx.lineTo(x - gw, y + h * 1.25); ctx.moveTo(x + gw, y - h * 1.25); ctx.lineTo(x + gw, y + h * 1.25); ctx.stroke(); }
+      else { ctx.strokeStyle = "#a9794a"; ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.beginPath(); for (const [a, b, c, d] of [[-0.8, -0.9, -0.5, -0.5], [0.7, 0.8, 0.9, 0.4], [-0.2, 0.3, 0.2, 0.1]]) { ctx.moveTo(x + a * gw, y + b * h); ctx.lineTo(x + c * gw, y + d * h); } ctx.stroke(); }
+    } else {
+      ctx.fillStyle = oled ? "#000" : "#1e1b27"; ctx.fillRect(x - gw, y - h, gw * 2, h * 2);
+      if (!g.open) { ctx.fillStyle = "#8d5f35"; ctx.fillRect(x - gw, y - h * 0.8, gw * 2, h * 1.6); ctx.strokeStyle = "#3f2712"; ctx.lineWidth = 2; ctx.beginPath(); for (let k = -1; k <= 1.01; k += 0.33) { ctx.moveTo(x + gw * k, y - h * 0.8); ctx.lineTo(x + gw * k, y + h * 0.8); } ctx.moveTo(x - gw, y - h * 0.3); ctx.lineTo(x + gw, y - h * 0.3); ctx.moveTo(x - gw, y + h * 0.3); ctx.lineTo(x + gw, y + h * 0.3); ctx.stroke(); }
+      ctx.fillStyle = "#8a8492"; ctx.fillRect(x - gw - 6, y - h * 1.15, 8, h * 2.3); ctx.fillRect(x + gw - 2, y - h * 1.15, 8, h * 2.3);
+    }
+  }
+  ctx.restore();
+}
+
+/* ── Trying plans in the background, to prove a puzzle can be solved ── */
+let quiet = false;
+/* Plays a whole plan without drawing or sound and puts everything back. plan = { you: [{ type, x, y, stance }], shells: [{ x, y, t }] } */
+function trial(p, plan) {
+  const keep = { units, scn, roster, state, now, endAt, won, banner, tac, kr, level, rank, gold, wave, stats, strikes, floats, shots, sparks, slashes, craters, clouds, pulses, shake, tapReady, ammo, ed, nextId };
+  quiet = true; tac = null; kr = null; ed = null; level = 1; gold = 0; rank = { size: 0, damage: 0, time: 0, gold: 0 }; endAt = 0; state = "fight"; nextId = 1000;
+  scn = newScn(p, { kind: "trial" }); scn.shells = plan.shells.map((s, i) => ({ ...s, id: i + 1, fired: false })); roster = plan.you.map((u, i) => ({ id: i + 1, type: u.type, mult: 1, stance: u.stance, place: { x: u.x, y: u.y } }));
+  clearFx(); resetPlan(); fieldArmies(); landHeld = land();
+  let out; try { for (let i = 0; i < 1900 && !endAt; i++) { now += TSTEP; tick(TSTEP); strikes.length = floats.length = shots.length = sparks.length = slashes.length = craters.length = 0; } out = { won: !!endAt && won, lost: scn.lost, t: scn.t, drowned: scn.drowned }; }
+  finally { ({ units, scn, roster, state, now, endAt, won, banner, tac, kr, level, rank, gold, wave, stats, strikes, floats, shots, sparks, slashes, craters, clouds, pulses, shake, tapReady, ammo, ed, nextId } = keep); quiet = false; landHeld = null; }
+  return out;
+}
+/* A random plan: anywhere in camp, any stance, shells on things that go bang. bare = leave the kegs, bridges and gates alone. */
+function guess(p, bare) {
+  const R = Math.random, you = [];
+  for (const type of p.you) { let q; for (let i = 0; i < 20; i++) { q = { x: 0.08 + R() * 0.84, y: 0.67 + R() * 0.27 }; if (!you.some(o => Math.hypot(o.x - q.x, (o.y - q.y) * PASPECT) < 0.07)) break; } you.push({ type, ...q, stance: ["auto", "hold", "charge"][Math.floor(R() * 3)] }); }
+  const marks = [...(p.kegs || []).map(([x, y]) => ({ x, y })), ...(p.wall ? p.wall.gaps.map(x => ({ x, y: p.wall.y })) : [])], shells = [];
+  for (let i = 0; i < p.shells; i++) { const m = !bare && marks.length ? marks[Math.floor(R() * marks.length)] : { x: 0.1 + R() * 0.8, y: 0.15 + R() * 0.4 }; if (bare && marks.some(k => Math.hypot(k.x - m.x, (k.y - m.y) * PASPECT) < 0.17)) continue; shells.push({ x: m.x, y: m.y, t: Math.round((0.5 + R() * 10) * 4) / 4 }); }
+  return { you, shells };
+}
+/* The Endless wave roller, given a budget, plus kegs and sometimes a river or a wall. */
+const RAND = {
+  easy:   { name: "Easy",   budget: 8,  w: { rider: 3, grunt: 12, shot: 2, brute: 3, captain: 1 }, squad: 3, most: 14, need: 3, tries: 50 },
+  normal: { name: "Normal", budget: 11, w: { rider: 4, grunt: 9,  shot: 3, brute: 4, captain: 2 }, squad: 3, most: 6, need: 2, tries: 90 },
+  hard:   { name: "Hard",   budget: 16, w: { rider: 4, grunt: 8,  shot: 4, brute: 5, captain: 3 }, squad: 4, most: 3, need: 1, tries: 110 },
+};
+function rollPuzzle(id) {
+  const k = RAND[id], R = Math.random, pick = a => a[Math.floor(R() * a.length)], foe = layoutFoes(rollFoes(k.budget + Math.floor(R() * 4), k.w, true)).map(f => [f.type, +(f.x + (R() - 0.5) * 0.05).toFixed(3), +f.y.toFixed(3)]);
+  const you = [pick(["pike", "pike", "sword"])]; while (you.length < k.squad) you.push(pick(YOURS));
+  const p = { id: "random", watch: true, name: "Random puzzle", seed: 1 + Math.floor(R() * 99999), goal: "Defeat every enemy", brief: "", you, shells: 1 + (R() < 0.4 ? 1 : 0), kegs: [], foe };
+  const kind = R(); if (kind < 0.4) p.wall = { y: +(0.4 + R() * 0.12).toFixed(3), kind: kind < 0.25 ? "river" : "wall", gaps: R() < 0.45 ? [+(0.2 + R() * 0.2).toFixed(2), +(0.6 + R() * 0.2).toFixed(2)] : [+(0.25 + R() * 0.5).toFixed(2)] };
+  let x = 0.15 + R() * 0.7, y = 0.36 + R() * 0.18; const n = 3 + Math.floor(R() * 4);
+  for (let i = 0; i < 40 && p.kegs.length < n; i++) {
+    if (!p.wall || Math.abs(y - p.wall.y) > BAND + 0.03) if (!p.kegs.some(q => Math.hypot(q[0] - x, (q[1] - y) * PASPECT) < 0.1)) p.kegs.push([+x.toFixed(3), +y.toFixed(3)]);
+    const a = R() * 6.283, d = R() < 0.18 ? 0.35 : 0.15; x = clamp(x + Math.cos(a) * d, 0.08, 0.92); y = clamp(y + Math.sin(a) * d / PASPECT, 0.32, 0.58);
+  }
+  p.brief = p.wall ? (p.wall.kind === "river" ? "A blast drops the bridge and anyone on it." : "The gate stays shut until a blast opens it.") : "Kegs set off each other. Mind the timing.";
+  return p;
+}
+/* Works through candidates a slice at a time so the page stays responsive. Accepts one that needs its kegs, can be won, and isn't a pushover. */
+let maker = null;
+function makePuzzle(id, done) {
+  const job = maker = { id, p: null, stage: 0, n: 0, wins: 0, sol: null, spare: null, made: 0 };
+  const slice = () => {
+    if (maker !== job) return;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 22) {
+      if (!job.p) { job.p = rollPuzzle(id); job.made++; job.stage = job.n = job.wins = 0; job.sol = null; }
+      if (job.stage === 0) { if (trial(job.p, guess(job.p, true)).won) { job.p = null; continue; } if (++job.n >= 32) { job.stage = 1; job.n = 0; } continue; }
+      const g = guess(job.p, false), r = trial(job.p, g); job.n++;
+      if (r.won) { job.wins++; if (!job.sol || r.lost < job.sol.lost) job.sol = { ...g, lost: r.lost }; }
+      if (job.n === 40 && job.wins > RAND[id].most) { job.p = null; continue; }
+      if (job.wins >= RAND[id].need && job.n >= 40) { maker = null; job.p.sol = job.sol; return done(job.p); }
+      if (job.n >= RAND[id].tries) { if (job.wins && (!job.spare || job.wins > job.spare.n)) job.spare = { n: job.wins, p: job.p, sol: job.sol }; job.p = null; if (job.made > 24 && job.spare) { maker = null; job.spare.p.sol = job.spare.sol; return done(job.spare.p); } }
+    }
+    const el = $("making"); if (el) el.textContent = `Tested ${job.made} ${job.made === 1 ? "layout" : "layouts"} so far.`;
+    setTimeout(slice, 0);
+  };
+  setTimeout(slice, 30);
+}
+function randomPuzzle(fresh) {
+  const saved = store.json("rpuz"); tac = null; kr = null; scn = null; units = []; clearFx();
+  if (!fresh && goodPuzzle(saved && saved.p) && RAND[saved.id]) return beginScn(saved.p, { kind: "random", id: saved.id });
+  go("making"); const id = randId; makePuzzle(id, p => { store.set("rpuz", { id, p }); beginScn(p, { kind: "random", id }); });
+}
+function showSolution() {
+  const s = scn.p.sol; if (!s) return; scn.peek = true; s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; }); scn.shells = s.shells.map(x => ({ ...x, id: uid(), fired: false })); scn.shell = chosen = 0; scn.msg = scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
+}
+/* ── Plan and watch ── */
+const KEG = { r: 0.18, dmg: 45, fuse: 0.3 }, PLAN_MAX = 12;
+const planned = () => !!scn && !!scn.p.watch;
+const theShell = () => scn.shells.find(x => x.id === scn.shell);
+function resetPlan() { scn.kegs = (scn.p.kegs || []).map(([x, y]) => ({ x, y, lit: 0, gone: false })); scn.drowned = 0; scn.wall = scn.p.wall ? { y: scn.p.wall.y, kind: scn.p.wall.kind, gaps: scn.p.wall.gaps.map(x => ({ x, open: scn.p.wall.kind === "river" })) } : null; scn.trace = new Map(); scn.tick = 0; for (const x of scn.shells) x.fired = false; }
+function burstAt(p, rad, dmg, both, color) {
+  strikes.push({ x: p.x, y: p.y, r: rad, t: 0, color }); craters.push({ x: p.x, y: p.y, r: rad * 0.55, a: p.x * 9 }); spawnSparks(p.x, p.y, color, both ? 26 : 18, 0.5); shake = 1; sfx.boom(1);
+  blastGaps(p, rad);
+  let n = 0; for (const u of living()) { const d = dist(u, p); if (d > rad || (!both && u.side === "you")) continue; const k = 0.025 / Math.max(0.04, d); u.hp -= dmg; u.stun = 0.5; u.flash = 0.18; u.x += (u.x - p.x) * k; u.y += (u.y - p.y) * k; n++; }
+  if (n) floats.push({ x: p.x, y: p.y + 0.055, t: 0, text: n + " hit", color: "#f6f2f8" });
+  for (const k of scn.kegs) if (!k.gone && !k.lit && dist(k, p) <= rad) k.lit = KEG.fuse;
+}
+function planTick(dt) {
+  if (!quiet && Math.floor(scn.t * 10) >= scn.tick) {   // remember where everyone is, ten times a second
+    scn.tick = Math.floor(scn.t * 10) + 1;
+    for (const u of units) { if (!scn.trace.has(u.id)) scn.trace.set(u.id, { side: u.side, type: u.type, pts: [], died: 0 }); const q = scn.trace.get(u.id); if (u.hp > 0) q.pts.push([u.x, u.y]); }
+  }
+  for (const x of scn.shells) if (!x.fired && scn.t >= x.t) { x.fired = true; burstAt(x, radius(), tapDmg(), false, youColor); }
+  for (const k of scn.kegs) if (k.lit && !k.gone) { k.lit -= dt; if (k.lit <= 0) { k.gone = true; burstAt(k, KEG.r, KEG.dmg, true, "#ffab5e"); } }
+  for (const u of units) if (u.hp <= 0 && !u.paid) { const q = scn.trace.get(u.id); if (q) q.died = scn.t; }
+}
+function endWatch() {   // a failed plan goes straight back to the drawing board, with trails
+  const foes = living("foe").length, you = living("you").length; scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t;
+  if (won) return endPuzzle();
+  scn.fails++;
+  scn.msg = scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works."; banner = ""; retryPuzzle();
+}
+function stopWatch() { if (!endAt) { scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
+function marks() { return [...scn.kegs, ...(scn.wall ? scn.wall.gaps.map(g => ({ x: g.x, y: scn.wall.y })) : [])]; }
+function placeShell(p) {
+  const near = marks().find(k => dist(k, p) < 0.06), was = scn.shells[scn.shells.length - 1], x = { id: uid(), x: clamp(near ? near.x : p.x, 0.04, 0.96), y: clamp(near ? near.y : p.y, 0.04, 0.96), t: was ? Math.min(PLAN_MAX, was.t + 1) : 3, fired: false };
+  scn.shells.push(x); scn.shell = x.id; scn.arm = false; chosen = 0; sfx.place(); sync();
+}
+function shellTime(t) { const x = theShell(); if (!x) return; x.t = clamp(Math.round(t * 4) / 4, 0.25, PLAN_MAX); $("st") && ($("st").textContent = x.t.toFixed(2) + "s"); $("sr") && ($("sr").value = x.t); dirty = true; }
+/* Returns true when a tap in setup was about a shell. */
+function shellDown(p, id) {
+  if (scn.arm) { placeShell(p); return true; }
+  let hit = null, bd = 0.06; for (const x of scn.shells) { const d = dist(x, p); if (d < bd) { bd = d; hit = x; } }
+  const unit = placed().some(q => dist(q.place, p) < bd);
+  if (hit && !unit) { drag = { shell: hit, id, from: p, off: { x: hit.x - p.x, y: hit.y - p.y }, moved: false, was: scn.shell === hit.id }; scn.shell = hit.id; chosen = 0; sync(); return true; }
+  if (scn.shell) { scn.shell = 0; sync(); }
+  return false;
+}
+function planSetupPanel() {
+  const on = nextType(), left = unplaced().length, x = theShell(), room = scn.p.shells - scn.shells.length;
+  if (x) { panel.innerHTML = `<p class="role wrap"><b>Shell lands at <span id="st">${x.t.toFixed(2)}s</span>.</b> ${scn.last ? "The figures show where everyone was at that moment last time." : "Press Go once and you'll see where everyone is at each second."}</p>
+      <div class="time">${btn("tminus", "", "−", "", false, 'aria-label="Earlier"')}<input id="sr" type="range" min="0.25" max="${PLAN_MAX}" step="0.25" value="${x.t}" aria-label="Landing time in seconds">${btn("tplus", "", "+", "", false, 'aria-label="Later"')}</div>
+      <div class="row push">${btn("tdrop", "", "Remove")}${btn("tdone", "", "Done", "primary")}</div>`; return; }
+  const text = scn.arm ? "Tap where the shell should land. It snaps to kegs, bridges and gates." : scn.msg ? `<b>${scn.msg}</b> ${scn.shells.length ? "Tap your shell to see where everyone was." : "Trails show your last try."}` : !placed().length || !left ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : `<b>${TYPES[on].name}</b> ${TYPES[on].role}`;
+  panel.innerHTML = `<p class="role wrap">${text}</p>
+    <div class="chips">${YOURS.map(t => { const n = unplaced(t).length; return btn("pick", t, `${glyph(t)}<span>${TYPES[t].name}</span><span class="count">${n || ""}</span>`, n && on === t ? "on" : "", !n, `aria-label="${TYPES[t].name}, ${n} to place"`); }).join("")}</div>
+    <div class="row push">${btn("tarm", "", "Shell " + room, scn.arm ? "on" : "", !room, `aria-pressed="${scn.arm}"`)}${btn("clear", "", "Clear", "", !placed().length && !scn.shells.length)}${btn("fight", "", "Go", "primary", !placed().length)}</div>`;
+}
+function barrel(x, y, hot) {
+  const k = Math.max(7, 10 * pxScale()); ctx.save(); ctx.translate(x * W, y * H); if (hot) ctx.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+  ctx.fillStyle = "rgba(8,6,12,.4)"; ctx.beginPath(); ctx.ellipse(0, k * 1.15, k, k * 0.35, 0, 0, 6.283); ctx.fill();
+  ctx.fillStyle = hot ? "#fff1d6" : "#d9803a"; ctx.strokeStyle = "#5a2d12"; ctx.lineWidth = Math.max(1.5, k * 0.16); ctx.beginPath(); ctx.moveTo(-k * 0.66, -k * 1.05); ctx.quadraticCurveTo(-k * 1.05, 0, -k * 0.66, k * 1.05); ctx.lineTo(k * 0.66, k * 1.05); ctx.quadraticCurveTo(k * 1.05, 0, k * 0.66, -k * 1.05); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); for (const v of [-0.45, 0.45]) { ctx.moveTo(-k * 0.82, v * k); ctx.lineTo(k * 0.82, v * k); } ctx.stroke(); ctx.restore();
+}
+function drawPlanUnder() {
+  const setup = state === "setup", kegs = setup ? (scn.p.kegs || []).map(([x, y]) => ({ x, y })) : scn.kegs, near = setup && (scn.arm || scn.shell);
+  if (setup && scn.last) {
+    const x = theShell();
+    for (const q of scn.last) {
+      if (q.pts.length < 2) continue; const col = q.side === "you" ? youColor : themColor, cut = x ? Math.min(q.pts.length, Math.round(x.t * 10) + 1) : q.pts.length;
+      ctx.strokeStyle = hexA(col, x ? 0.3 : 0.5); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath(); q.pts.slice(0, cut).forEach(([a, b], i) => i ? ctx.lineTo(a * W, b * H) : ctx.moveTo(a * W, b * H)); ctx.stroke();
+      if (!x) for (let i = 10; i < q.pts.length; i += 10) { ctx.fillStyle = hexA(col, 0.8); ctx.beginPath(); ctx.arc(q.pts[i][0] * W, q.pts[i][1] * H, 2.4, 0, 6.283); ctx.fill(); }
+      if (q.died && (!x || x.t >= q.died)) { const [a, b] = q.pts[q.pts.length - 1], k = 5; ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(a * W - k, b * H - k); ctx.lineTo(a * W + k, b * H + k); ctx.moveTo(a * W + k, b * H - k); ctx.lineTo(a * W - k, b * H + k); ctx.stroke(); }
+    }
+  }
+  for (const k of kegs) if (!k.gone) { if (near) ring(k, KEG.r, "rgba(255,171,94,.35)", 0, true); barrel(k.x, k.y, k.lit > 0); }
+}
+function drawPlanOver() {
+  const setup = state === "setup", x = setup && theShell();
+  if (x && scn.last) { ctx.globalAlpha = 0.62; for (const q of scn.last) { const i = Math.round(x.t * 10); if (q.pts[i]) token(q.pts[i][0], q.pts[i][1], q.type, q.side); } ctx.globalAlpha = 1; }
+  for (const q of scn.shells) { if (!setup && q.fired) continue; const on = setup && q.id === scn.shell; ring(q, radius(), on ? "#f6f2f8" : youColor, 0.1, !on); label((setup ? q.t : Math.max(0, q.t - scn.t)).toFixed(setup ? 2 : 1) + "s", q.x * W, (q.y - radius() / PASPECT) * H - 6, 14, "#f6f2f8"); }
+  if (setup && scn.arm && pointer) ring(pointer, radius(), youColor, 0.12);
+}
+function retryPuzzle() { clearFx(); units = []; endAt = 0; Object.assign(scn, { lost: 0, t: 0, acc: 0, used: { powder: 0, smoke: 0, rally: 0 }, won: false }); resetPlan(); go("setup"); }
+function scnLeft(k) { if (scn.p.watch) return 0; const n = scn.p.ammo[k]; return n == null ? Infinity : n - scn.used[k]; }
+function scnGoals() { const s = scnView(); return [[scn.p.goal, scn.won], ...(scn.p.stars || [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]]).map(([text, ok]) => [text, scn.won && ok(s)])]; }
+function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
+function puzzleSheet() {
+  const s = scn.src, next = s.kind === "list" && s.i + 1 < PUZZLES.length, w = scn.won;
+  const main = w && s.kind === "random" ? btn("rnew", "", "Next random puzzle", "primary") : w && next ? btn("puzzle", s.i + 1, "Next: " + PUZZLES[s.i + 1].name, "primary") : w && s.kind === "test" ? btn("eback", "", "Back to editing", "primary") : btn("retry", "", w ? "Play again" : "Retry", "primary");
+  const back = s.kind === "test" ? (w ? "" : btn("eback", "", "Back to editing", "quiet")) : btn("menu", "", s.kind === "custom" ? "My levels" : "All puzzles", "quiet");
+  return [`<div class="stack"><h2>${w ? "Solved" : "Not this time"}</h2><p>${w ? esc(scn.p.name) + ", " + scn.t.toFixed(1) + " seconds." : scn.p.goal + ". Your line-up is kept, so you can adjust it."}</p></div>${w ? (scn.peek ? `<p>${s.kind === "list" ? "No stars earned because the plan was shown." : "Not counted because the plan was shown."}</p>` : goalList(scnGoals())) : ""}`, main + `<div class="row">${w ? btn("retry", "", "Replay", "quiet") : ""}${back}</div>`];
+}
+
+const KLEVELS = [
+{ id: "k1", name: "First steps", brief: "Two guards and a king", par: 5, losses: 0, shells: 1, map: [".......", ".......", ".^...^.", ".......", "...~...", ".......", ".......", "......."], you: ["pike", "sword", "cavalry", "bow"], foe: [["king", 3, 0, "guard"], ["sword", 2, 1, "adv"], ["pike", 4, 1, "guard"]] },
+  { id: "k2", name: "Night riders", brief: "Cavalry comes for your king", par: 5, losses: 0, shells: 1, map: [".......", "..^....", ".......", "~~...~.", ".......", "....^..", ".......", "......."], you: ["pike", "pike", "sword", "bow"], foe: [["king", 3, 0, "guard"], ["cavalry", 1, 1, "hunt"], ["cavalry", 5, 1, "hunt"], ["bow", 3, 1, "guard"]] },
+  { id: "k4", name: "Break the wall", brief: "A row of pikes in the way", par: 7, losses: 1, shells: 1, map: [".......", ".......", "^.....^", "...~...", "..~~~..", ".......", "^.....^", "......."], you: ["sword", "sword", "sword", "bow", "cavalry"], foe: [["king", 3, 0, "guard"], ["pike", 2, 1, "guard"], ["pike", 3, 1, "guard"], ["pike", 4, 1, "guard"], ["bow", 3, 2, "adv"]] },
+  { id: "k5", name: "The marsh", brief: "Slow going for everyone", par: 8, losses: 1, shells: 2, map: [".......", ".......", "~.~~.~~", "~~.~~.~", ".~~.~~.", ".......", "..^.^..", "......."], you: ["bow", "bow", "pike", "sword", "cavalry"], foe: [["king", 3, 0, "guard"], ["sword", 1, 1, "adv"], ["sword", 5, 1, "adv"], ["pike", 3, 1, "guard"], ["cavalry", 4, 1, "hunt"], ["bow", 2, 0, "guard"]] },
+  { id: "k6", name: "Corner fort", brief: "The king hides in a corner", par: 8, losses: 1, shells: 1, map: [".~.....", "~~..^..", ".......", "...~...", ".^.....", ".......", ".......", "......."], you: ["pike", "sword", "sword", "bow", "cavalry"], foe: [["king", 0, 0, "guard"], ["pike", 2, 0, "guard"], ["pike", 2, 1, "guard"], ["bow", 1, 2, "guard"], ["sword", 3, 2, "adv"], ["cavalry", 5, 1, "hunt"]] },
+  { id: "k3", name: "Archers' ridge", brief: "Bows hold the high ground", par: 7, losses: 1, shells: 1, map: [".......", ".^.^.^.", ".......", ".......", "..~.~..", ".......", ".......", "......."], you: ["pike", "sword", "cavalry", "cavalry", "bow"], foe: [["king", 3, 0, "guard"], ["bow", 1, 1, "guard"], ["bow", 5, 1, "guard"], ["bow", 3, 1, "guard"], ["pike", 3, 2, "guard"]] },
+  { id: "k8", name: "Pitched battle", brief: "Two full armies", par: 10, losses: 2, shells: 2, map: [".......", "^.....^", ".......", "..~.~..", ".......", ".......", "^.....^", "......."], you: ["pike", "pike", "sword", "sword", "bow", "bow", "cavalry"], foe: [["king", 3, 0, "guard"], ["pike", 2, 2, "adv"], ["pike", 4, 2, "adv"], ["sword", 1, 2, "adv"], ["sword", 5, 2, "adv"], ["bow", 2, 1, "guard"], ["bow", 4, 1, "guard"], ["cavalry", 0, 1, "hunt"]] },
+  { id: "k7", name: "All horse", brief: "You only have cavalry", par: 6, losses: 1, shells: 1, map: [".......", "...^...", ".......", ".~...~.", ".......", ".......", ".......", "......."], you: ["cavalry", "cavalry", "cavalry", "cavalry", "cavalry"], foe: [["king", 3, 0, "guard"], ["bow", 1, 1, "guard"], ["bow", 5, 1, "guard"], ["sword", 2, 2, "adv"], ["sword", 4, 2, "adv"], ["pike", 3, 1, "guard"]] },
+  { id: "k9", name: "Outnumbered", brief: "Four against eight", par: 10, losses: 1, shells: 3, map: [".......", ".......", ".......", "~~.^.~~", "~.....~", "..^.^..", ".......", "......."], you: ["pike", "pike", "bow", "bow"], foe: [["king", 3, 0, "guard"], ["sword", 1, 1, "adv"], ["sword", 5, 1, "adv"], ["cavalry", 0, 1, "hunt"], ["cavalry", 6, 1, "hunt"], ["pike", 3, 2, "adv"], ["bow", 2, 0, "guard"], ["bow", 4, 0, "guard"], ["sword", 3, 1, "guard"]] },
+  { id: "k10", name: "Kingsguard", brief: "The full royal army", par: 11, losses: 2, shells: 3, map: ["...^...", "^.....^", ".......", ".~~.~~.", ".......", "...^...", "^.....^", "......."], you: ["pike", "pike", "sword", "sword", "bow", "bow", "cavalry", "cavalry"], foe: [["king", 3, 0, "guard"], ["pike", 2, 1, "guard"], ["pike", 4, 1, "guard"], ["pike", 3, 2, "adv"], ["sword", 1, 1, "adv"], ["sword", 5, 1, "adv"], ["bow", 2, 0, "guard"], ["bow", 4, 0, "guard"], ["cavalry", 0, 2, "hunt"], ["cavalry", 6, 2, "hunt"], ["sword", 3, 1, "guard"]] },
+];
+/* A single board, from the list above or from Create: a run with no gold, upgrades or next level. */
+function startKingLevel(b, src) {
+  kr = { v: 1, fixed: b, src, skill, moves: kmoves, level: 1, gold: 0, seed: 1, stage: "kset", up: { shells: 0, blast: 0, armor: 0, king: 0, bounty: 0, drill: 0 }, kills: 0, turns: 0, earned: 0, fallen: 0, roster: [], map: b.map, foe: b.foe, tough: 0, next: 1 };
+  for (const type of ["king", ...b.you]) { const u = { id: kr.next++, type, c: -1, r: -1 }; kr.roster.push(u); seat(u); }
+  ed = src.kind === "test" ? ed : null; muster(); go("kset");
+}
+function kGoals() { const b = kr.fixed, w = tac.result === "won"; return [["Take the enemy king", w], [`Win by turn ${b.par}`, w && tac.turn <= b.par], [b.losses ? `Lose ${b.losses} or fewer` : "Lose no one", w && tac.lost <= b.losses]]; }
+function kingDone() {
+  const b = kr.fixed, w = tac.result === "won", s = kr.src, i = s.kind === "list" ? s.i : -1, next = i >= 0 && i + 1 < KLEVELS.length;
+  const undo = !w && kr.skill === "easy" && tac.history.length ? btn("undo", "", "Undo and keep playing", "primary") : "", again = btn("kagain", "", w ? "Play again" : "Try again", undo || (w && next) ? "quiet" : "primary"), back = s.kind === "test" ? btn("eback", "", "Back to editing", w ? "primary" : "quiet") : btn("menu", "", s.kind === "custom" ? "My levels" : "All levels", "quiet");
+  return [`<div class="stack"><h2>${w ? "King taken" : "Your king fell"}</h2><p>${esc(b.name)}, turn ${tac.turn}, ${SKILL[kr.skill].name}${(kr.moves || 2) === 2 ? "" : `, ${kr.moves} ${kr.moves > 1 ? "moves" : "move"}`}.</p></div>${w ? goalList(kGoals()) : ""}`,
+    `${undo}${w && next ? btn("klevel", i + 1, "Next: " + KLEVELS[i + 1].name, "primary") : ""}<div class="row">${again}${back}</div>`];
+}
+
+/* ───────── Create: draw a map, place the enemy, pick a squad, save it ───────── */
+const KIND = {
+  battle: { name: "Battle", noun: "battle", note: "Real time. Tap to fire shells as they come." },
+  king:   { name: "Take the king", noun: "king board", note: "Turn based on a board, like chess." },
+  puzzle: { name: "Puzzle", noun: "puzzle", note: "Plan with kegs and timed shells, then watch." },
+};
+const GC = 12, GR = 18, KFOES = ["king", "pike", "sword", "bow", "cavalry"], FOE_Y = 0.6;
+let ed = null, wiping = false;
+const esc = t => String(t).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const editing = () => state === "edit" && !!ed, boardEdit = () => editing() && ed.d.type === "king", onBoardNow = () => !!tac || boardEdit();
+function blankLevel(type) {
+  const king = type === "king", grid = Array(king ? ROWS : GR).fill(".".repeat(king ? COLS : GC));
+  return { v: 1, id: "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e4), type, name: "", grid, kegs: [], wall: null, shells: king ? 1 : type === "puzzle" ? 1 : 0,
+    foe: king ? [["king", 3, 0]] : [], you: king ? { pike: 1, sword: 1, bow: 1, cavalry: 1 } : { pike: 1, sword: 1, bow: 1, hound: 0, cavalry: 0 } };
+}
+const num = (v, a, b) => typeof v === "number" && v >= a && v <= b;
+function goodPuzzle(p) {
+  return !!p && typeof p.name === "string" && Array.isArray(p.you) && p.you.length > 0 && p.you.every(t => YOURS.includes(t)) && Array.isArray(p.foe) && p.foe.length > 0 && p.foe.every(f => FOES.includes(f[0]) && num(f[1], 0, 1) && num(f[2], 0, 1)) && num(p.shells, 0, 9) &&
+    Array.isArray(p.kegs) && p.kegs.every(k => num(k[0], 0, 1) && num(k[1], 0, 1)) && (!p.wall || goodWall(p.wall));
+}
+function goodWall(w) { return num(w.y, 0, 1) && ["river", "wall"].includes(w.kind) && Array.isArray(w.gaps) && w.gaps.every(x => num(x, 0, 1)); }
+function goodLevel(d) {
+  if (!d || d.v !== 1 || !KIND[d.type] || typeof d.id !== "string" || typeof d.name !== "string") return false;
+  const king = d.type === "king", rows = king ? ROWS : GR, cols = king ? COLS : GC, mine = king ? Object.keys(KCOST) : YOURS;
+  return Array.isArray(d.grid) && d.grid.length === rows && d.grid.every(r => typeof r === "string" && r.length === cols && /^[.^~]*$/.test(r)) && !!d.you && mine.every(t => num(d.you[t] || 0, 0, 9)) && num(d.shells, 0, 9) &&
+    Array.isArray(d.kegs) && d.kegs.every(k => num(k[0], 0, 1) && num(k[1], 0, 1)) && (!d.wall || goodWall(d.wall)) && Array.isArray(d.foe) &&
+    d.foe.every(f => king ? KFOES.includes(f[0]) && Number.isInteger(f[1]) && Number.isInteger(f[2]) && onBoard(f[1], f[2]) : FOES.includes(f[0]) && num(f[1], 0, 1) && num(f[2], 0, 1)) && (!king || d.foe.filter(f => f[0] === "king").length === 1);
+}
+function myLevels() { const l = store.json("customs"); return Array.isArray(l) ? l.filter(goodLevel) : []; }
+function openEditor(d) { scn = null; tac = null; kr = null; units = []; clearFx(); ed = { d, tab: "map", tool: "^", foe: d.type === "king" ? "pike" : "grunt", past: [], rev: 0, msg: "", drag: null }; wiping = false; go("edit"); }
+function keepDraft() { store.set("draft", ed.d); }
+function change(fn) { maker = null; ed.past.push(JSON.stringify(ed.d)); if (ed.past.length > 60) ed.past.shift(); fn(ed.d); ed.msg = ""; ed.rev++; terrain = null; keepDraft(); }
+function undoEdit() { const p = ed.past.pop(); if (p) { const name = ed.d.name; ed.d = JSON.parse(p); ed.d.name = name; ed.msg = ""; maker = null; ed.rev++; terrain = null; keepDraft(); sync(); } }
+function gridCell(p) { const k = ed.d.type === "king"; return { c: clamp(Math.floor(p.x * (k ? COLS : GC)), 0, (k ? COLS : GC) - 1), r: clamp(Math.floor(p.y * (k ? ROWS : GR)), 0, (k ? ROWS : GR) - 1) }; }
+function setCell(c, r, ch) { const g = ed.d.grid; if (g[r][c] === ch) return; g[r] = g[r].slice(0, c) + ch + g[r].slice(c + 1); ed.rev++; terrain = null; }
+function paint(p) {
+  const { c, r } = gridCell(p), ch = ed.tool === "x" ? "." : ed.tool; setCell(c, r, ch);
+  if (ed.d.type !== "king") for (const [a, b] of ORTH) if (c + a >= 0 && r + b >= 0 && c + a < GC && r + b < GR) setCell(c + a, r + b, ch);
+}
+function editDown(p, id) {
+  if (drag) return; maker = null; const d = ed.d, king = d.type === "king", say = t => { note(p, t); sfx.deny(); };
+  if (ed.tab === "enemy") {
+    if (king) {
+      const { c, r } = gridCell(p), i = d.foe.findIndex(f => f[1] === c && f[2] === r);
+      if (i >= 0) { drag = { edit: "foe", i, id, from: p, moved: false }; ed.past.push(JSON.stringify(d)); return; }
+      if (r >= CAMPROW) return say("The bottom 3 rows are your camp"); if (d.foe.length > 14) return say("That's the limit");
+      change(d => ed.foe === "king" ? (d.foe.find(f => f[0] === "king").splice(1, 2, c, r)) : d.foe.push([ed.foe, c, r])); sfx.place(); return sync();
+    }
+    let i = -1, bd = 0.06; d.foe.forEach((f, k) => { const e = dist({ x: f[1], y: f[2] }, p); if (e < bd) { bd = e; i = k; } });
+    if (i >= 0) { drag = { edit: "foe", i, id, from: p, moved: false }; ed.past.push(JSON.stringify(d)); return; }
+    if (p.y > FOE_Y) return say("Place enemies above the line"); if (d.foe.length >= 40) return say("That's the limit"); if (d.wall && Math.abs(p.y - d.wall.y) < BAND + 0.02) return say("Not on the " + d.wall.kind);
+    change(d => d.foe.push([ed.foe, +clamp(p.x, 0.04, 0.96).toFixed(3), +clamp(p.y, 0.03, FOE_Y).toFixed(3)])); sfx.place(); return sync();
+  }
+  if (ed.tab !== "map") return;
+  if (ed.tool === "keg") {
+    const i = d.kegs.findIndex(k => dist({ x: k[0], y: k[1] }, p) < 0.05); if (i < 0 && d.kegs.length >= 14) return say("That's the limit");
+    change(d => i >= 0 ? d.kegs.splice(i, 1) : d.kegs.push([+clamp(p.x, 0.04, 0.96).toFixed(3), +clamp(p.y, 0.05, 0.95).toFixed(3)])); sfx.place(); return sync();
+  }
+  if (ed.tool === "river" || ed.tool === "wall") {
+    const w = d.wall, x = +clamp(p.x, 0.1, 0.9).toFixed(3), y = +clamp(p.y, 0.2, 0.58).toFixed(3);
+    change(d => {
+      if (!w || w.kind !== ed.tool || Math.abs(w.y - p.y) > 0.07) d.wall = { y, kind: ed.tool, gaps: w ? w.gaps : [x] };
+      else { const i = w.gaps.findIndex(g => Math.abs(g - p.x) < GAP + 0.02); if (i >= 0) w.gaps.splice(i, 1); else if (w.gaps.length < 4 && !w.gaps.some(g => Math.abs(g - x) < GAP * 2.2)) w.gaps.push(x); }
+      d.foe = d.foe.filter(f => Math.abs(f[2] - d.wall.y) >= BAND + 0.012);
+    }); sfx.place(); return sync();
+  }
+  if (ed.tool === "x" && d.wall && Math.abs(d.wall.y - p.y) < BAND + 0.015) { change(d => { d.wall = null; }); return sync(); }
+  if (ed.tool === "x" && d.kegs.some(k => dist({ x: k[0], y: k[1] }, p) < 0.05)) { change(d => { d.kegs = d.kegs.filter(k => dist({ x: k[0], y: k[1] }, p) >= 0.05); }); return sync(); }
+  ed.past.push(JSON.stringify(d)); drag = { edit: "paint", id, from: p, moved: false }; paint(p);
+}
+function editMove(p) {
+  if (drag.edit === "paint") return paint(p);
+  if (dist(drag.from, p) > 0.03) drag.moved = true; if (!drag.moved) return;
+  const f = ed.d.foe[drag.i];
+  if (ed.d.type === "king") { const { c, r } = gridCell(p); if (r < CAMPROW && !ed.d.foe.some((o, i) => i !== drag.i && o[1] === c && o[2] === r)) { f[1] = c; f[2] = r; } }
+  else { const y = clamp(p.y, 0.03, FOE_Y), w = ed.d.wall; f[1] = +clamp(p.x, 0.04, 0.96).toFixed(3); if (!w || Math.abs(y - w.y) >= BAND + 0.02) f[2] = +y.toFixed(3); }
+}
+function editUp(cancelled) {
+  const g = drag; drag = null;
+  if (g.edit === "foe" && !g.moved) { const f = ed.d.foe[g.i]; if (f[0] === "king") { ed.past.pop(); note({ x: cx(f[1]), y: cy(f[2]) }, "Drag him to move"); } else if (!cancelled) ed.d.foe.splice(g.i, 1); }
+  ed.msg = ""; keepDraft(); sync();
+}
+function randomLand() {
+  change(d => {
+    if (d.type === "king") { d.grid = rollGrid(); return; }
+    const keep = landMemo; let q = Math.floor(Math.random() * 1e6) + 1; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647, w = Array.from({ length: 4 }, (_, i) => { const a = rnd() * 6.283, f = 2.5 + i * 1.6; return [Math.cos(a) * f, Math.sin(a) * f, rnd() * 6.283]; });
+    const v = (c, r) => w.reduce((s, [a, b, e]) => s + Math.sin(a * c / GC + b * r / GR * PASPECT + e), 0), all = []; for (let r = 0; r < GR; r++) for (let c = 0; c < GC; c++) all.push(v(c, r)); all.sort((a, b) => a - b);
+    const lo = all[Math.floor(all.length * 0.22)], hi = all[Math.floor(all.length * 0.74)]; d.grid = Array.from({ length: GR }, (_, r) => Array.from({ length: GC }, (_, c) => v(c, r) >= hi ? "^" : v(c, r) <= lo ? "~" : ".").join("")); landMemo = keep;
+  }); sync();
+}
+function squadOf(d) { return Object.entries(d.you).flatMap(([t, n]) => Array(n).fill(t)); }
+function scnFrom(d) {
+  const watch = d.type === "puzzle";
+  return { id: d.id, watch, name: d.name || "Untitled " + KIND[d.type].noun, grid: d.grid, key: d.id + ":" + d.grid.join(""), goal: "Defeat every enemy", brief: watch ? "Plan it, then press Go." : "Place your squad, then fight.", you: squadOf(d), shells: d.shells, ammo: {}, kegs: watch ? d.kegs : [], wall: d.wall, foe: d.foe,
+    stars: [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]] };
+}
+function levelProblem(d) { return !d.foe.length ? "Place at least one enemy first" : !squadOf(d).length ? "Give your side at least one unit" : d.wall && !d.wall.gaps.length ? (d.wall.kind === "river" ? "Add a bridge so units can cross the river" : "Add a gate so units can get through the wall") : ""; }
+function playLevel(d, kind) {
+  const bad = levelProblem(d); if (bad) { if (!ed) openEditor(d); ed.msg = bad; return sync(); }
+  const src = { kind, d };
+  if (d.type === "king") startKingLevel({ id: d.id, name: d.name || "Untitled board", map: d.grid, you: squadOf(d), foe: d.foe.map((f, i) => [f[0], f[1], f[2], f[0] === "king" || f[0] === "bow" ? "guard" : f[0] === "cavalry" ? "hunt" : i % 2 ? "adv" : "guard"]), shells: d.shells, par: 4 + d.foe.length * 2, losses: 1 }, src);
+  else beginScn(scnFrom(d), src);
+}
+function saveLevel() {
+  const bad = levelProblem(ed.d); if (bad) { ed.msg = bad; return sync(); }
+  const l = myLevels(), d = ed.d; if (!d.name.trim()) d.name = "My " + KIND[d.type].noun + " " + (l.filter(x => x.type === d.type).length + 1); d.name = d.name.trim().slice(0, 28);
+  const i = l.findIndex(x => x.id === d.id); if (i >= 0) l[i] = d; else l.unshift(d);
+  store.set("customs", l); if (!(store.json("customs") || []).some(x => x.id === d.id)) { ed.msg = "Couldn't save. This browser is blocking storage."; return sync(); }
+  store.del("draft"); sfx.buy(); mode = "create"; store.set("mode", mode); ACT.menu();
+}
+function checkLevel() {   // tries plans in the background, like the random puzzle maker
+  const bad = levelProblem(ed.d); if (bad) { ed.msg = bad; return sync(); }
+  const p = scnFrom(ed.d), job = maker = {}; let n = 0, w = 0; ed.msg = "Testing plans…"; sync();
+  const slice = () => { if (maker !== job || !editing()) return; const t0 = performance.now(); while (performance.now() - t0 < 22 && n < 400 && w < 5) { n++; if (trial(p, guess(p, n % 4 === 0)).won) w++; }
+    if (w >= 5 || n >= 400) { maker = null; ed.msg = w ? `Solvable. ${w} of ${n} random plans won` + (w / n > 0.2 ? ", so it's easy." : w / n < 0.03 ? ", so it's hard." : ".") : "None of 400 random plans won. It may be impossible."; return sync(); } const e = $("edmsg"); if (e) e.textContent = `Testing plans… ${n} of 400`; setTimeout(slice, 0); };
+  setTimeout(slice, 30);
+}
+/* ───────── Share codes: a whole level packed into one line of text. Lossless, so a shared puzzle plays out identically. ───────── */
+const CODE = "PP1-", B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", KINDS = ["battle", "king", "puzzle"], GROUND = ".^~";
+let sharing = null, shareNote = "", addText = "", addNote = "";
+function checksum(bits) { let a = 7, b = 11; for (const v of bits) { a = (a * 31 + v + 1) % 4093; b = (b * 17 + a) % 4079; } return a ^ (b << 1) & 4095; }
+function levelCode(d) {
+  const bits = [], put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push(Math.floor(v / 2 ** i) % 2); }, at3 = v => put(Math.round(v * 1000), 10), king = d.type === "king";
+  put(KINDS.indexOf(d.type), 2); put(d.shells, 4); for (const t of king ? Object.keys(KCOST) : YOURS) put(d.you[t] || 0, 4);
+  const cells = d.grid.join(""); for (let i = 0; i < cells.length;) { let n = 1; while (n < 32 && cells[i + n] === cells[i]) n++; put(GROUND.indexOf(cells[i]), 2); put(n - 1, 5); i += n; }
+  put(d.foe.length, 6); for (const [t, x, y] of d.foe) { put((king ? KFOES : FOES).indexOf(t), 3); if (king) { put(x, 3); put(y, 3); } else { at3(x); at3(y); } }
+  if (!king) { put(d.kegs.length, 4); for (const [x, y] of d.kegs) { at3(x); at3(y); } put(d.wall ? 1 : 0, 1); if (d.wall) { put(d.wall.kind === "wall" ? 1 : 0, 1); at3(d.wall.y); put(d.wall.gaps.length, 3); d.wall.gaps.forEach(at3); } }
+  const name = new TextEncoder().encode(d.name); put(name.length, 7); for (const b of name) put(b, 8);
+  while (bits.length % 6) bits.push(0);
+  put(checksum(bits), 12); let out = CODE; for (let i = 0; i < bits.length; i += 6) out += B64[bits.slice(i, i + 6).reduce((n, b) => n * 2 + b, 0)]; return out;
+}
+/* Returns a checked level, or null for anything damaged, mistyped or made up. */
+function readCode(text) {
+  const m = String(text).slice(0, 20000).replace(/\s+/g, "").match(/PP1-([A-Za-z0-9_-]{8,4000})/); if (!m) return null;
+  const all = [...m[1]].flatMap(c => { const v = B64.indexOf(c); return [5, 4, 3, 2, 1, 0].map(i => v >> i & 1); }), bits = all.slice(0, -12);
+  if (checksum(bits) !== all.slice(-12).reduce((n, b) => n * 2 + b, 0)) return null;
+  let i = 0; const get = n => { if (i + n > bits.length) throw 0; let v = 0; while (n--) v = v * 2 + bits[i++]; return v; }, at3 = () => get(10) / 1000;
+  try {
+    const type = KINDS[get(2)], king = type === "king", d = blankLevel(type); d.shells = get(4); for (const t of Object.keys(d.you)) d.you[t] = 0; for (const t of king ? Object.keys(KCOST) : YOURS) d.you[t] = get(4);
+    const cols = king ? COLS : GC, size = cols * (king ? ROWS : GR); let cells = ""; while (cells.length < size) { const c = GROUND[get(2)]; cells += c.repeat(get(5) + 1); } if (cells.length !== size) return null;
+    d.grid = Array.from({ length: size / cols }, (_, r) => cells.slice(r * cols, (r + 1) * cols));
+    d.foe = Array.from({ length: get(6) }, () => { const t = (king ? KFOES : FOES)[get(3)]; return king ? [t, get(3), get(3)] : [t, at3(), at3()]; });
+    if (!king) { d.kegs = Array.from({ length: get(4) }, () => [at3(), at3()]); if (get(1)) { const kind = get(1) ? "wall" : "river", y = at3(); d.wall = { kind, y, gaps: Array.from({ length: get(3) }, at3) }; } }
+    d.name = new TextDecoder().decode(Uint8Array.from({ length: get(7) }, () => get(8))).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, 28);
+    return goodLevel(d) && fairLevel(d) ? d : null;
+  } catch (e) { return null; }
+}
+/* The same limits the editor enforces, for levels that didn't come from this editor. */
+function fairLevel(d) {
+  const king = d.type === "king", n = squadOf(d).length; if (levelProblem(d) || n > (king ? ARMY : 20) || d.shells > (king ? 9 : 5)) return false;
+  if (king) return d.foe.length <= 15 && d.foe.every(f => f[2] < CAMPROW) && new Set(d.foe.map(f => f[1] + "," + f[2])).size === d.foe.length;
+  return d.foe.length <= 40 && d.foe.every(f => f[2] <= FOE_Y) && (d.type === "puzzle" || (!d.kegs.length && (!d.wall || d.wall.kind === "river"))) && (!d.wall || (d.wall.y >= 0.2 && d.wall.y <= 0.58 && d.wall.gaps.length <= 4));
+}
+function addLevel() {
+  const d = readCode(addText), l = myLevels(); if (!d) { addNote = addText.trim() ? "That code isn't complete. Copy the whole thing, starting with PP1-." : "Paste a code first."; sfx.deny(); return sync(); }
+  d.name = d.name || "Shared " + KIND[d.type].noun;
+  const code = levelCode(d), same = l.find(x => levelCode(x) === code); if (same) { addNote = `You already have “${same.name}”.`; return sync(); }
+  store.set("customs", [d, ...l]);
+  if (!myLevels().some(x => x.id === d.id)) addNote = "Couldn't save. This browser is blocking storage."; else { addText = ""; addNote = `Added “${d.name}”.`; sfx.buy(); } sync();
+}
+function shareSheet() {
+  return [`<div class="stack"><h2>Share “${esc(sharing.name)}”</h2><p>Send this code to anyone. They paste it into Create to play your level.</p></div>
+    <textarea id="code" class="name code" readonly rows="6" aria-label="Level code">${levelCode(sharing)}</textarea><p id="sharenote" role="status">${esc(shareNote)}</p>`,
+    btn("copy", "", "Copy code", "primary") + `<div class="row">${navigator.share ? btn("send", "", "Send…", "quiet") : ""}${btn("unshare", "", "Done", "quiet")}</div>`];
+}
+async function copyCode() {
+  const box = $("code"); if (!box) return; let ok = false;
+  try { await navigator.clipboard.writeText(box.value); ok = true; } catch (e) { box.focus(); box.select(); try { ok = document.execCommand("copy"); } catch (e2) {} }   // embedded pages may block the clipboard
+  shareNote = ok ? "Copied." : "Select the code above and copy it."; if ($("sharenote")) $("sharenote").textContent = shareNote; if (ok) sfx.buy();
+}
+function kegIcon() { return '<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M6 3H18Q21 12 18 21H6Q3 12 6 3Z"/></svg>'; }
+function editPanel() {
+  const d = ed.d, king = d.type === "king", tool = (act, k, ic, name, on) => btn(act, k, `${ic}<span>${name}</span>`, on ? "on" : "", false, `aria-pressed="${on}"`), sv = p => `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path class="s" d="${p}"/></svg>`;
+  let mid = "", hint = "";
+  if (ed.tab === "map") {
+    const t = [["^", sv("M3 18L10 7L14 13L16.500 10L21 18"), "Hill"], ["~", sv("M3 19H21M12 19V8M8 19L6 12M16 19L18 12"), "Bog"], ["x", sv("M8 19H20M5 14L13 6L19 12L12 19H9Z"), "Erase"]];
+    if (d.type === "puzzle") t.push(["keg", kegIcon(), "Keg"]); if (!king) t.push(["river", sv("M3 9Q7 5 12 9T21 9M3 16Q7 12 12 16T21 16"), "River"]); if (d.type === "puzzle") t.push(["wall", sv("M3 6H21V18H3ZM3 12H21M9 6V12M15 12V18"), "Wall"]);
+    mid = `<div class="chips n${t.length}">${t.map(x => tool("tool", x[0], x[1], x[2], ed.tool === x[0])).join("")}</div>`;
+    hint = { "^": "Drag on the field to paint hills.", "~": "Drag on the field to paint bog.", x: "Drag to clear ground. Tap a keg, river or wall to remove it.", keg: "Tap to add a keg. Tap a keg to remove it.", river: "Tap to lay a river. Tap along it to add or remove bridges.", wall: "Tap to build a wall. Tap along it to add or remove gates." }[ed.tool];
+  } else if (ed.tab === "enemy") {
+    const l = king ? KFOES : FOES; mid = `<div class="chips n5">${l.map(t => tool("efoe", t, glyph(t), king ? PIECE[t].name : TYPES[t].name, ed.foe === t)).join("")}</div>`;
+    hint = `${d.foe.length} placed. Tap to add, drag to move, tap one to remove it.`;
+  } else if (ed.tab === "squad") {
+    const l = [...(king ? Object.keys(KCOST) : YOURS).map(t => [t, glyph(t), king ? PIECE[t].name : TYPES[t].name, d.you[t] || 0])]; if (d.type !== "battle") l.push(["shells", sv("M12 3V7M12 17V21M3 12H7M17 12H21M12 9.500A2.500 2.500 0 1 0 12 14.500A2.500 2.500 0 1 0 12 9.500"), "Shells", d.shells]);
+    mid = `<div class="steps n${l.length}">${l.map(([t, ic, name, n]) => `<div>${btn("more", t, `${ic}<span>${name}</span><b>${n}</b>`, "", false, `aria-label="Add ${name}, now ${n}"`)}${btn("less", t, "−", "", !n, `aria-label="Remove ${name}"`)}</div>`).join("")}</div>`; hint = king ? "Your king is always there. Up to 9 others." : d.type === "battle" ? "Tap to add units. Shells are unlimited in a battle." : "Tap to add units.";
+  } else {
+    mid = `<input id="lname" class="name" type="text" maxlength="28" placeholder="Name this level" value="${esc(d.name)}" aria-label="Level name" autocomplete="off">
+      <div class="row">${d.type === "puzzle" ? btn("check", "", "Can it be solved?") : ""}${btn("wipe", "", wiping ? "Tap again to delete" : "Delete", wiping ? "warnb" : "")}</div>`; hint = "";
+  }
+  if (ed.msg) hint = ed.msg;
+  panel.innerHTML = `${seg("etab", [["map", "Map"], ["enemy", "Enemy"], ["squad", "Squad"], ["done", "Save"]], ed.tab)}${mid}<p class="role wrap" id="edmsg">${esc(hint)}</p>
+    <div class="row push">${ed.tab === "map" ? btn("eland", "", "Random") : ""}${btn("eundo", "", "Undo", "", !ed.past.length)}${btn("etest", "", "Test")}${ed.tab === "done" ? btn("esave", "", "Save", "primary") : btn("enext", "", "Next", "primary")}</div>`;
+}
+function drawEditor() {
+  const d = ed.d, king = d.type === "king", y = king ? CAMPROW / ROWS : CAMP;
+  ctx.strokeStyle = hexA(youColor, 0.75); ctx.lineWidth = 2; ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.moveTo(0, y * H); ctx.lineTo(W, y * H); ctx.stroke(); ctx.setLineDash([]); label("Your camp", W / 2, (y + (1 - y) / 2) * H, 15, hexA(youColor, 0.9));
+  if (d.wall) drawBand({ ...d.wall, gaps: d.wall.gaps.map(x => ({ x, open: d.wall.kind === "river" })) });
+  if (d.type === "puzzle") for (const [a, b] of d.kegs) { if (ed.tool === "keg") ring({ x: a, y: b }, KEG.r, "rgba(255,171,94,.35)", 0, true); barrel(a, b, false); }
+  for (const f of d.foe) token(king ? cx(f[1]) : f[1], king ? cy(f[2]) : f[2], f[0], "foe");
+}
+function createSheet(tabs) {
+  const l = myLevels(), dr = store.json("draft"), icon = { battle: glyph("cavalry"), king: glyph("king"), puzzle: kegIcon() };
+  return [`${tabs}<div class="stack"><h2>Make your own</h2><p>Pick a game type, draw the map and set up the enemy.</p></div>
+    ${goodLevel(dr) ? btn("edraft", "", `Keep working on ${esc(dr.name || "your " + KIND[dr.type].noun + " draft")}`, "primary") : ""}
+    <div class="kinds">${Object.keys(KIND).map(k => btn("ekind", k, `${icon[k]}<span>${KIND[k].name}</span><small>${KIND[k].note}</small>`)).join("")}</div>
+    <div class="stack"><h3>Your levels</h3>${l.length ? `<div class="mine">${l.map(d => `<div>${btn("cplay", d.id, `${icon[d.type]}<span>${esc(d.name)}</span><small>${KIND[d.type].name}</small>`)}${btn("share", d.id, "Share", "", false, `aria-label="Share ${esc(d.name)}"`)}${btn("cedit", d.id, "Edit", "", false, `aria-label="Edit ${esc(d.name)}"`)}</div>`).join("")}</div>` : "<p>Nothing saved yet.</p>"}</div>
+    <div class="stack"><h3>Add a shared level</h3><div class="addrow"><input id="addcode" class="name" type="text" placeholder="Paste a code" value="${esc(addText)}" aria-label="Level code" autocomplete="off" autocapitalize="off" spellcheck="false">${btn("addlevel", "", "Add")}</div><p role="status">${esc(addNote)}</p></div>`, ""];
+}
+
+/* ───────── Pointer ───────── */
+function fieldPos(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; }
+canvas.addEventListener("pointerdown", e => {
+  if (paused || guideOpen || (e.pointerType === "mouse" && e.button)) return;
+  e.preventDefault(); audio(); try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  const p = pointer = fieldPos(e); dirty = true;
+  if (state === "fight") return tryStrike(p);
+  if (state === "plan" || state === "kset") return planDown(p, e.pointerId);
+  if (state === "edit") return editDown(p, e.pointerId);
+  if (state !== "setup" || drag) return;
+  if (planned() && shellDown(p, e.pointerId)) return;
+  let hit = null, bd = 0.07;
+  for (const r of placed()) { const d = dist(r.place, p); if (d < bd) { bd = d; hit = r; } }
+  if (hit) { drag = { unit: hit, id: e.pointerId, from: p, off: { x: hit.place.x - p.x, y: hit.place.y - p.y }, moved: false }; selected = hit.type; }
+  else if (chosen) { const r = roster.find(r => r.id === chosen), cp = clampCamp(p); chosen = 0; if (p.y >= CAMP && !placed().some(o => o !== r && dist(o.place, cp) < 0.06)) { r.place = cp; ground(cp); sfx.place(); } sync(); }
+  else placeNewAt(p);
+});
+canvas.addEventListener("pointermove", e => {
+  const p = pointer = fieldPos(e); dirty = true;
+  if (!drag || e.pointerId !== drag.id) return;
+  if (drag.edit) return editMove(p);
+  if (drag.plan) { if (dist(drag.from, p) > 0.045) drag.moved = true; return; }
+  if (dist(drag.from, p) > 0.025) drag.moved = true;
+  if (drag.shell) { if (drag.moved) { const q = { x: p.x + drag.off.x, y: p.y + drag.off.y }, k = marks().find(k => dist(k, q) < 0.045) || q; drag.shell.x = clamp(k.x, 0.04, 0.96); drag.shell.y = clamp(k.y, 0.04, 0.96); } return; }
+  if (drag.moved) drag.unit.place = clampCamp({ x: p.x + drag.off.x, y: p.y + drag.off.y });
+});
+function release(e, cancelled) {
+  if (drag && drag.edit) { if (e.pointerId === drag.id) editUp(cancelled); if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
+  if (drag && drag.plan) { if (e.pointerId === drag.id) planUp(cancelled ? null : pointer); if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
+  if (drag && drag.shell) { if (e.pointerId === drag.id) { if (!drag.moved && drag.was) scn.shell = 0; drag = null; sync(); } if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
+  if (drag && e.pointerId === drag.id) { if (!drag.moved && !cancelled) chosen = chosen === drag.unit.id ? 0 : drag.unit.id; else if (drag.moved) ground(drag.unit.place); drag = null; sync(); }
+  if (e.pointerType !== "mouse") pointer = null; dirty = true;
+}
+canvas.addEventListener("pointerup", e => release(e, false));
+canvas.addEventListener("pointercancel", e => release(e, true));
+canvas.addEventListener("pointerleave", () => { if (!drag) { pointer = null; dirty = true; } });
+
+/* ───────── Sound: small synthesized effects, no files ───────── */
+let ac = null, out = null, noiseBuf = null; const gate = {};
+function audio() {
+  if (!soundOn) return;
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = 0.5; out.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === "suspended") ac.resume();
+  } catch (e) { ac = null; }
+}
+function play(key, wait, fn) { if (quiet || !soundOn || !ac) return; const t = ac.currentTime; if (t < (gate[key] || 0)) return; gate[key] = t + wait; fn(t); }
+function env(node, t, vol, len) { const g = ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); node.connect(g); g.connect(out); }
+function tone(t, type, f0, f1, vol, len) { const o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); env(o, t, vol, len); o.start(t); o.stop(t + len); }
+function hiss(t, type, freq, vol, len) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noiseBuf; f.type = type; f.frequency.value = freq; s.connect(f); env(f, t, vol, len); s.start(t, Math.random() * 0.4, len); }
+const sfx = {
+  boom: n => play("boom", 0, t => { tone(t, "sine", 150, 36, 0.8, 0.42); hiss(t, "lowpass", n ? 1400 : 700, 0.5, 0.35); }),
+  smoke: () => play("smoke", 0, t => { hiss(t, "lowpass", 900, 0.35, 0.9); hiss(t, "bandpass", 2600, 0.1, 0.5); }),
+  horn: () => play("horn", 0, t => { tone(t, "sawtooth", 220, 224, 0.1, 0.25); tone(t + 0.2, "sawtooth", 330, 334, 0.12, 0.5); }),
+  clash: () => play("clash", 0.07, t => hiss(t, "bandpass", 2400 + Math.random() * 1600, 0.12, 0.05)),
+  arrow: () => play("arrow", 0.09, t => hiss(t, "highpass", 4200, 0.07, 0.09)),
+  fall: s => play("fall", 0.05, t => tone(t, "triangle", s === "you" ? 210 : 320, 80, 0.22, 0.18)),
+  ready: () => play("ready", 0, t => tone(t, "sine", 660, 880, 0.13, 0.14)),
+  deny: () => play("deny", 0.1, t => tone(t, "square", 130, 110, 0.07, 0.09)),
+  place: () => play("place", 0, t => tone(t, "triangle", 300, 460, 0.22, 0.08)),
+  buy: () => play("buy", 0, t => { tone(t, "triangle", 520, 540, 0.2, 0.08); tone(t + 0.06, "triangle", 780, 800, 0.2, 0.12); }),
+  start: () => play("start", 0, t => { tone(t, "sawtooth", 196, 196, 0.1, 0.16); tone(t + 0.14, "sawtooth", 294, 294, 0.1, 0.3); }),
+  win: () => play("end", 0, t => [392, 494, 587, 784].forEach((f, i) => tone(t + i * 0.09, "triangle", f, f, 0.25, 0.3))),
+  lose: () => play("end", 0, t => [330, 262, 196].forEach((f, i) => tone(t + i * 0.16, "triangle", f, f * 0.96, 0.25, 0.36))),
+};
+
+/* ───────── Drawing ───────── */
+function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function hexA(hex, a) { return `rgba(${rgb(hex).join(",")},${a})`; }
+function inkOn(hex) { const [r, g, b] = rgb(hex); return r * 0.3 + g * 0.59 + b * 0.11 > 125 ? "#17131c" : "#ffffff"; }
+function pxScale() { return clamp(Math.min(W, H) / 400, 0.6, 1.5); }
+function unitScale() {
+  if (onBoardNow()) return Math.min(W / COLS, H / ROWS) * 0.33 / 16 / pxScale() * Math.min(1.12, userZoom);
+  if (editing()) return userZoom * clamp(Math.sqrt(12 / (ed.d.foe.length + 5)), 0.55, 1);
+  const n = state === "fight" || state === "sdone" ? viewN : Math.max(1, placed().length + incoming.length);
+  viewN = n; return userZoom * clamp(Math.sqrt(12 / n), 0.55, 1);
+}
+let viewN = 1;
+function spawnSparks(x, y, color, count, power) {
+  if (quiet) return;
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * 6.283, sp = (0.35 + Math.random() * 0.85) * power;
+    sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp / aspect(), t: 0, life: 0.25 + Math.random() * 0.3, color, size: 2 + Math.random() * 3 });
+  }
+}
+/* Ground: a contour map, different for every level. Rendered once, then reused. */
+let terrain = null;
+function buildTerrain() {
+  const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height;
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = oled ? "#000" : "#1e1b27"; g.fillRect(0, 0, W, H);
+  const top = g.createLinearGradient(0, 0, 0, CAMP * H); top.addColorStop(0, hexA(themColor, oled ? 0 : 0.17)); top.addColorStop(1, hexA(themColor, oled ? 0 : 0.02));
+  g.fillStyle = top; g.fillRect(0, 0, W, CAMP * H);
+  if (onBoardNow()) { const low = g.createLinearGradient(0, CAMP * H, 0, H); low.addColorStop(0, hexA(youColor, 0)); low.addColorStop(1, hexA(youColor, oled ? 0 : 0.15)); g.fillStyle = low; } else g.fillStyle = hexA(youColor, oled ? 0 : 0.10);
+  g.fillRect(0, CAMP * H, W, H);
+  const l = land(), cell = 7, nx = Math.ceil(W / cell) + 1, ny = Math.ceil(H / cell) + 1, h = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = l.height(i * cell / W, j * cell / H);
+  if (onBoardNow()) {
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const w = W / COLS, hh = H / ROWS, z = cellZone(c, r);
+      if ((c + r) % 2) { g.fillStyle = "rgba(246,242,248,.045)"; g.fillRect(c * w, r * hh, w, hh); }
+      if (z) { g.fillStyle = z > 0 ? "rgba(240,222,180,.2)" : "rgba(20,44,70,.62)"; g.fillRect(c * w, r * hh, w, hh); for (const [a, b] of [[0.2, 0.24], [0.8, 0.8]]) mark(g, (c + a) * w, (r + b) * hh, z); }
+    }
+  } else if (state !== "menu") {   // shade hills and bogs through a small blurred mask, then add map symbols
+    const m = document.createElement("canvas"); m.width = nx; m.height = ny; const mg = m.getContext("2d"), im = mg.createImageData(nx, ny);
+    for (let i = 0; i < h.length; i++) { const up = clamp((h[i] - l.hi) * 6 + 0.5, 0, 1), dn = clamp((l.lo - h[i]) * 6 + 0.5, 0, 1); im.data.set(up ? [240, 222, 180, up * 42] : [18, 42, 70, dn * 150], i * 4); }
+    mg.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(m, -cell / 2, -cell / 2, nx * cell, ny * cell);
+    for (let y = 20, row = 0; y < H; y += 34, row++) for (let x = row % 2 ? 36 : 16; x < W; x += 42) { const v = l.height(x / W, y / H); if (v > l.hi + 0.12) mark(g, x, y, 1); else if (v < l.lo - 0.12) mark(g, x, y, -1); }
+  }
+  const edges = onBoardNow() || state === "menu" ? [] : [l.hi, l.lo]; let k = 0;
+  for (const lv of [...Array.from({ length: 13 }, (_, i) => -2.4 + i * 0.4), ...edges]) {
+    g.beginPath();
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = h[j * nx + i] - lv, b = h[j * nx + i + 1] - lv, d = h[(j + 1) * nx + i] - lv, e = h[(j + 1) * nx + i + 1] - lv, p = [];
+      if (a * b < 0) p.push([i + a / (a - b), j]); if (b * e < 0) p.push([i + 1, j + b / (b - e)]);
+      if (d * e < 0) p.push([i + d / (d - e), j + 1]); if (a * d < 0) p.push([i, j + a / (a - d)]);
+      for (let q = 0; q + 1 < p.length; q += 2) { g.moveTo(p[q][0] * cell, p[q][1] * cell); g.lineTo(p[q + 1][0] * cell, p[q + 1][1] * cell); }
+    }
+    g.strokeStyle = lv === edges[0] ? "rgba(240,222,180,.5)" : lv === edges[1] ? "rgba(120,170,215,.45)" : `rgba(246,242,248,${k % 4 === 0 ? 0.12 : 0.055})`; g.lineWidth = lv === edges[0] || lv === edges[1] ? 1.5 : 1; g.stroke(); k++;
+  }
+  terrain = c;
+}
+/* Map symbols: small peaks for hills, reeds over water for bogs */
+function mark(g, x, y, z) {
+  g.strokeStyle = z > 0 ? "rgba(240,222,180,.55)" : "rgba(130,180,225,.6)"; g.lineWidth = 1.4; g.lineCap = "round"; g.lineJoin = "round"; g.beginPath();
+  if (z > 0) { g.moveTo(x - 5, y + 3); g.lineTo(x, y - 4); g.lineTo(x + 5, y + 3); } else { g.moveTo(x - 6, y + 3); g.lineTo(x + 6, y + 3); g.moveTo(x, y + 3); g.lineTo(x, y - 4); g.moveTo(x - 3, y + 3); g.lineTo(x - 5, y - 2); g.moveTo(x + 3, y + 3); g.lineTo(x + 5, y - 2); }
+  g.stroke();
+}
+function swatch(c, z) { const g = c.getContext("2d"); g.scale(2, 2); g.fillStyle = z > 0 ? "#4b4543" : "#182b40"; g.fillRect(0, 0, 34, 26); mark(g, 11, 10, z); mark(g, 23, 17, z); }
+const emojiCache = {};
+function emojiSprite(ch) {
+  if (emojiCache[ch]) return emojiCache[ch];
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  g.font = '100px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(ch, 64, 70);
+  return emojiCache[ch] = c;
+}
+/* Yours are solid discs, enemies are outlined diamonds: readable without relying on color. */
+function token(x, y, type, side, u) {
+  const m = u && u.mult > 1 ? u.mult : 1, sc = pxScale() * unitScale();
+  const r = Math.max(9, 16 * sc * Math.min(1.65, 1 + Math.log2(m) * 0.12) * (type === "captain" || type === "brute" || type === "king" ? 1.18 : 1));
+  const color = side === "you" ? youColor : themColor, flash = u && u.flash > 0;
+  ctx.save(); ctx.translate(x * W, y * H);
+  ctx.fillStyle = "rgba(8,6,12,.4)"; ctx.beginPath(); ctx.ellipse(0, r * 0.95, r * 0.95, r * 0.36, 0, 0, 6.283); ctx.fill();
+  if (u && u.lunge > 0 && u.aim) {
+    const dx = (u.aim.x - x) * W, dy = (u.aim.y - y) * H, l = Math.hypot(dx, dy) || 1, k = Math.sin(u.lunge / 0.12 * Math.PI) * r * 0.45;
+    ctx.translate(dx / l * k, dy / l * k);
+  }
+  ctx.beginPath();
+  if (side === "you") ctx.arc(0, 0, r, 0, 6.283);
+  else { const d = r * 1.28, q = r * 0.3; ctx.moveTo(-q, -d + q); ctx.quadraticCurveTo(0, -d, q, -d + q); ctx.lineTo(d - q, -q); ctx.quadraticCurveTo(d, 0, d - q, q); ctx.lineTo(q, d - q); ctx.quadraticCurveTo(0, d, -q, d - q); ctx.lineTo(-d + q, q); ctx.quadraticCurveTo(-d, 0, -d + q, -q); ctx.closePath(); }
+  const solid = side === "you" && art === "icons";
+  ctx.fillStyle = flash ? "#fff" : solid ? color : "#1b1823"; ctx.fill();
+  if (!solid && !flash) { ctx.fillStyle = hexA(color, 0.2); ctx.fill(); }
+  ctx.strokeStyle = solid ? "rgba(20,16,26,.55)" : color; ctx.lineWidth = Math.max(1.5, r * 0.13); ctx.stroke();
+  if (art === "emoji") ctx.drawImage(emojiSprite(EMOJI[type]), -r * 0.8, -r * 0.8, r * 1.6, r * 1.6);
+  else {
+    const k = r * 1.16 / 24, ink = flash ? "#17131c" : solid ? inkOn(color) : color, p = PATHS[type];
+    ctx.save(); ctx.scale(k, k); ctx.translate(-12, -12); ctx.fillStyle = ctx.strokeStyle = ink; ctx.lineWidth = 2.8; ctx.lineCap = ctx.lineJoin = "round";
+    if (p.f) ctx.fill(p.f); if (p.s) ctx.stroke(p.s); ctx.restore();
+  }
+  if (u && u.stance && u.stance !== "auto" && side === "you") {   // bar = hold, double chevron = charge
+    ctx.save(); ctx.translate(-r * 0.95, -r * 0.95); ctx.fillStyle = "#1b1823"; ctx.beginPath(); ctx.arc(0, 0, r * 0.46, 0, 6.283); ctx.fill(); ctx.strokeStyle = "#f6f2f8"; ctx.lineWidth = Math.max(1.5, r * 0.13); ctx.lineCap = ctx.lineJoin = "round"; ctx.beginPath();
+    const q = r * 0.2; if (u.stance === "hold") { ctx.moveTo(-q, -q * 0.6); ctx.lineTo(q, -q * 0.6); ctx.moveTo(-q, q * 0.6); ctx.lineTo(q, q * 0.6); } else for (const o of [-q * 0.7, q * 0.7]) { ctx.moveTo(-q, o + q * 0.5); ctx.lineTo(0, o - q * 0.5); ctx.lineTo(q, o + q * 0.5); }
+    ctx.stroke(); ctx.restore();
+  }
+  if (tac && u && u.max && u.hp > 0) {
+    const w = Math.min(r * 0.36, r * 2.6 / u.max), x0 = -w * u.max / 2; for (let i = 0; i < u.max; i++) { ctx.fillStyle = i < u.hp ? (u.hp <= 2 ? "#ff6b62" : color) : "rgba(12,10,16,.75)"; ctx.fillRect(x0 + i * w + 0.5, r * 1.28, Math.max(1, w - 1), Math.max(3, r * 0.22)); }
+  } else if (u && u.max && u.hp > 0 && u.hp < u.max) {
+    const w = r * 1.9, f = u.hp / u.max, yb = r * 1.32;
+    ctx.fillStyle = "rgba(12,10,16,.8)"; ctx.fillRect(-w / 2 - 1, yb - 1, w + 2, 5); ctx.fillStyle = f > FIGHT_LINE ? color : "#ff6b62"; ctx.fillRect(-w / 2, yb, w * f, 3);
+  }
+  if (m > 1) label("×" + m, r * 0.95, r * 0.95, Math.max(11, 12 * sc), "#f2c56a");
+  ctx.restore();
+}
+function label(text, x, y, size, color) {
+  ctx.font = `800 ${Math.round(size)}px system-ui, -apple-system, sans-serif`; ctx.textAlign = "center"; ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(16,13,21,.85)"; ctx.lineWidth = Math.max(3, size * 0.22); ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+function ring(p, r, color, fill, dash) {
+  ctx.beginPath(); ctx.ellipse(p.x * W, p.y * H, r * W, r * H / aspect(), 0, 0, 6.283);
+  if (fill) { ctx.fillStyle = hexA(color, fill); ctx.fill(); }
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash(dash ? [6, 6] : []); ctx.stroke(); ctx.setLineDash([]);
+}
+function draw() {
+  if (!terrain) buildTerrain();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(terrain, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.save();
+  if (shake > 0 && !REDUCED.matches) ctx.translate((Math.random() - 0.5) * shake * 9, (Math.random() - 0.5) * shake * 9);
+  for (const c of craters) {
+    ctx.fillStyle = "rgba(9,7,13,.38)"; ctx.beginPath();
+    for (let i = 0; i <= 10; i++) { const a = c.a + i * 0.6283, r = c.r * W * (i % 2 ? 0.78 : 1); ctx.lineTo(c.x * W + Math.cos(a) * r, c.y * H + Math.sin(a) * r * 0.85); }
+    ctx.fill();
+  }
+  const setup = state === "setup";
+  if (tac) drawBoard();
+  else if (state !== "edit") {
+  ctx.strokeStyle = hexA(youColor, setup ? 0.75 : 0.22); ctx.lineWidth = setup ? 2 : 1; ctx.setLineDash(setup ? [10, 8] : []);
+  ctx.beginPath(); ctx.moveTo(0, CAMP * H); ctx.lineTo(W, CAMP * H); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  if (state === "edit") drawEditor();
+  else if (state === "menu" || state === "making") {
+    for (const [t, x, y] of [["shot", .3, .07], ["captain", .5, .1], ["shot", .7, .07], ["grunt", .2, .2], ["brute", .4, .21], ["grunt", .6, .2], ["grunt", .8, .2]]) token(x, y, t, "foe");
+    for (const [t, x, y] of [["cavalry", .16, .36], ["pike", .33, .34], ["sword", .5, .355], ["pike", .67, .34], ["hound", .84, .36], ["bow", .5, .45]]) token(x, y, t, "you");
+  } else if (setup || state === "between") {
+    if (setup && scn && scn.wall) drawBand(scn.wall);
+    if (setup) drawOpenings();
+    if (setup && planned()) drawPlanUnder();
+    ctx.globalAlpha = 0.8; for (const s of foeSpots()) token(s.x, s.y, s.type, "foe"); ctx.globalAlpha = 1;
+    const pl = placed(), pikes = pl.filter(r => r.type === "pike");
+    ctx.strokeStyle = hexA(youColor, 0.6); ctx.lineWidth = 2; ctx.setLineDash([3, 5]);
+    for (const r of pl) { const p = coveredBy({ type: r.type, ...r.place }, { x: r.place.x, y: r.place.y - 0.3 }, pikes.map(q => ({ type: "pike", hp: 1, ...q.place }))); if (p) { ctx.beginPath(); ctx.moveTo(p.x * W, p.y * H); ctx.lineTo(r.place.x * W, r.place.y * H); ctx.stroke(); } }
+    ctx.setLineDash([]);
+    for (const r of pl) { if (r.id === chosen) ring(r.place, 0.075, "#f6f2f8", 0.1); token(r.place.x, r.place.y, r.type, "you", { mult: r.mult || 1, stance: r.stance }); }
+    if (setup && planned()) drawPlanOver();
+    if (setup) {
+      if (!pl.length && !(planned() && (scn.arm || scn.shell))) label("Tap here to place your line", W / 2, H * 0.83, 16, "#f6f2f8");
+      if (pointer && !drag && !(scn && (scn.arm || scn.shell)) && pointer.y >= CAMP && unplaced().length && !pl.some(r => dist(r.place, pointer) < 0.07)) { const g = clampCamp(pointer); ctx.globalAlpha = 0.45; token(g.x, g.y, nextType(), "you"); ctx.globalAlpha = 1; }
+    }
+  } else { if (scn && scn.wall) drawBand(scn.wall); if (planned()) drawPlanUnder(); for (const u of units.slice().sort((a, b) => a.y - b.y)) { ctx.globalAlpha = u.hp <= 0 ? Math.max(0, 1 - u.fade / 0.35) : tac && u.side === "you" && u.done && state === "plan" ? 0.55 : u.side === "foe" && clouds.length && smoked(u) ? 0.45 : 1; facing(u); token(u.x, u.y, u.type, u.side, u); ctx.globalAlpha = 1; } if (planned() && state === "fight") drawPlanOver(); }
+  if (tac) drawBoardTop();
+  drawClouds();
+  if (scn && state === "fight") label(scn.p.goal, W / 2, H - 14, 14, "#f6f2f8");
+
+  ctx.lineCap = "round";
+  for (const s of shots) {
+    const k = s.t / 0.16, b = Math.max(0, k - 0.35);
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2.5; ctx.beginPath();
+    ctx.moveTo((s.x + (s.tx - s.x) * b) * W, (s.y + (s.ty - s.y) * b) * H); ctx.lineTo((s.x + (s.tx - s.x) * k) * W, (s.y + (s.ty - s.y) * k) * H); ctx.stroke();
+  }
+  for (const s of slashes) { const k = 1 - s.t / 0.16; ctx.strokeStyle = hexA(s.color, k); ctx.lineWidth = 3.5 * k; ctx.beginPath(); ctx.arc(s.x * W, s.y * H, 20 * pxScale() * unitScale(), s.a - 0.9, s.a + 0.9 - k); ctx.stroke(); }
+  for (const s of sparks) { ctx.globalAlpha = 1 - s.t / s.life; ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.size / 2, 0, 6.283); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  for (const s of strikes) {
+    const k = s.t / 0.5, f = 1 - k;
+    if (s.t < 0.09) { ctx.fillStyle = "rgba(255,250,240,.85)"; ctx.beginPath(); ctx.ellipse(s.x * W, s.y * H, s.r * W * 0.75, s.r * H / aspect() * 0.75, 0, 0, 6.283); ctx.fill(); }
+    ctx.beginPath(); const g = 0.7 + 0.3 * Math.min(1, k * 4); ctx.ellipse(s.x * W, s.y * H, s.r * W * g, s.r * H / aspect() * g, 0, 0, 6.283);
+    const c = s.color || youColor; ctx.fillStyle = hexA(c, 0.3 * f); ctx.fill(); ctx.strokeStyle = hexA(c, f); ctx.lineWidth = 1 + 5 * f; ctx.stroke();
+  }
+  if (state === "fight" && !endAt && !planned()) {
+    if (pointer) {
+      const left = Math.max(0, tapReady - now), r = ammo === "smoke" ? Math.max(0.17, blast() * 1.2) : ammo === "rally" ? 0.45 : blast();
+      ring(pointer, r, left ? "#b0a8bd" : youColor, left ? 0 : 0.14, !!left);
+      if (left) { ctx.strokeStyle = youColor; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(pointer.x * W, pointer.y * H, r * W, r * H / aspect(), 0, -1.571, -1.571 + 6.283 * (1 - left / tapCd())); ctx.stroke(); }
+    }
+    if (denyAt && now < denyUntil) ring(denyAt, blast(), "#ff6b62", 0.1, true);
+  }
+  for (const f of floats) { ctx.globalAlpha = Math.min(1, 2.2 * (1 - f.t / 0.9)); label(f.text, f.x * W, f.y * H - 8 - 34 * (1 - Math.pow(1 - f.t / 0.9, 2)), 15, f.color); }
+  ctx.globalAlpha = 1; ctx.restore();
+  if (banner) {
+    const k = REDUCED.matches ? 1 : clamp((now - (endAt - 1.05)) / 0.16, 0, 1);
+    ctx.save(); ctx.globalAlpha = k; ctx.translate(W / 2, H * 0.47); ctx.scale(1.25 - 0.25 * k, 1.25 - 0.25 * k); label(banner, 0, 0, Math.min(54, W * 0.13), won ? youColor : themColor); ctx.restore();
+  }
+}
+/* Pointer on the rim shows which way a unit faces, so you can see what counts as a flank. */
+function facing(u) {
+  const a = tac ? Math.atan2(u.fr, u.fc) : u.face, m = u.mult > 1 ? Math.min(1.65, 1 + Math.log2(u.mult) * 0.12) : 1;
+  const r = Math.max(9, 16 * pxScale() * unitScale() * m * (["king", "captain", "brute"].includes(u.type) ? 1.18 : 1)) * (u.side === "you" ? 1.42 : 1.6);
+  ctx.save(); ctx.translate(u.x * W, u.y * H); ctx.rotate(a); ctx.fillStyle = u.side === "you" ? youColor : themColor;
+  ctx.beginPath(); ctx.moveTo(r, 0); ctx.lineTo(r * 0.68, -r * 0.3); ctx.lineTo(r * 0.68, r * 0.3); ctx.fill(); ctx.restore();
+}
+/* Where the dangerous enemies will head first, given your current line. */
+function drawOpenings() {
+  const mine = placed().map(r => ({ x: r.place.x, y: r.place.y, type: r.type }));
+  for (const s of foeSpots()) {
+    if (s.type === "grunt") continue;
+    const t = mine.length ? pickTarget({ ...s, homeX: s.x, stance: "auto" }, mine) : { x: s.x, y: 1 }, d = dist(s, t), k = Math.min(1, 0.2 / d);
+    arrow({ x: s.x, y: s.y }, { x: s.x + (t.x - s.x) * k, y: s.y + (t.y - s.y) * k }, hexA(themColor, 0.6), true);
+  }
+}
+function drawClouds() {
+  for (const c of clouds) {
+    const a = Math.min(1, c.t * 4, (4 - c.t) * 1.5), rx = c.r * W, ry = c.r * H / aspect();
+    for (let i = 0; i < 6; i++) {
+      const q = i * 1.05 + c.t * 0.3, o = i ? 0.42 : 0; ctx.save(); ctx.translate(c.x * W + Math.cos(q) * rx * o, c.y * H + Math.sin(q) * ry * o); ctx.scale(rx * 0.72, ry * 0.72);
+      const f = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); f.addColorStop(0, `rgba(214,209,224,${0.34 * a})`); f.addColorStop(1, "rgba(214,209,224,0)"); ctx.fillStyle = f; ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.283); ctx.fill(); ctx.restore();
+    }
+    ctx.strokeStyle = `rgba(230,226,238,${0.45 * a})`; ctx.lineWidth = 1.5; ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.ellipse(c.x * W, c.y * H, rx, ry, 0, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const p of pulses) for (const o of [0, 0.25]) { const k = p.t / 0.7 - o; if (k <= 0) continue; ctx.strokeStyle = hexA(youColor, Math.max(0, 1 - k)); ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(p.x * W, p.y * H, p.r * W * (1 - k), p.r * H / aspect() * (1 - k), 0, 0, 6.283); ctx.stroke(); }
+}
+function resize() {
+  const r = canvas.getBoundingClientRect(); if (!r.width || !r.height) return;
+  dpr = Math.min(2.5, window.devicePixelRatio || 1); W = r.width; H = r.height;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); terrain = null; draw();
+}
+function step(dt) {
+  if (planned() && scn.fast) dt *= 2;
+  if (scn && state === "fight") { scn.acc += dt; while (scn && scn.acc >= TSTEP && state === "fight") { scn.acc -= TSTEP; now += TSTEP; tick(TSTEP); } }
+  else { now += dt; if (state === "fight") tick(dt); else if (tac) tacTick(dt); }
+  fxTick(dt);
+}
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0, (ts - last) / 1000)); last = ts;
+  const busy = state === "fight" || tacBusy() || floats.length || sparks.length || shake > 0;
+  if (busy && !paused) { step(dt); if (state === "fight") syncFight(); dirty = true; }
+  if (dirty) { dirty = false; draw(); }     // idle screens cost nothing
+}
+
+loadPrefs(); paintLook(); sync();
+new ResizeObserver(resize).observe(canvas);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
