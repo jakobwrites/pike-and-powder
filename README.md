@@ -3,6 +3,7 @@
 Hold the line in real time, take the king on a chess-like board, solve deterministic powder-keg puzzles, or build and share your own levels.
 
 - **Play in browser:** https://jakobwrites.github.io/pike-and-powder/
+- **iPhone / iPad (offline app):** Open the play link in Safari → **Share** → **Add to Home Screen** (installs fullscreen with offline caching).
 - **Android APK (offline):** [Download latest release](https://github.com/jakobwrites/pike-and-powder/releases/latest)
 
 ## Modes
