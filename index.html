@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.4.1
+  Pike & Powder  v1.4.2
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.4.2  2026-12-23  Take the king tutorial: a short playable lesson teaching moves, dashed move-then-attacks, hills, shells
+                     and enemy reply arrows.
   1.4.1  2026-12-23  Fixed: daily results always share the game's link, and replaying a solved daily no longer mixes that try's
                      stars with the recorded result. Home screen install and offline support merged back in.
   1.4.0  2026-12-23  Tutorial: two short playable lessons, shown to new players first. Daily puzzle: the same one for everyone,
@@ -36,7 +38,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.4.1">
+<meta name="version" content="1.4.2">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -224,7 +226,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.4.1";
+const VERSION = "1.4.2";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -707,21 +709,21 @@ function settingsSheet() {
     <div class="stack"><h3>Background</h3>${seg("oled", [["0", "Dark"], ["1", "OLED black"]], oled ? "1" : "0")}</div>
     <div class="stack"><h3>Unit art</h3>${seg("art", [["icons", "Icons"], ["emoji", "Emoji"]], art)}</div>
     <div class="stack"><h3>Unit size</h3>${seg("zoom", [["0.8", "Small"], ["1", "Normal"], ["1.25", "Large"], ["1.5", "Largest"]], String([0.8, 1, 1.25, 1.5].reduce((a, b) => Math.abs(b - userZoom) < Math.abs(a - userZoom) ? b : a)))}</div>`,
-    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", scn.src.kind === "lesson" ? "Skip the tutorial" : "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
+    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kingLesson() ? btn("menu", "", "Skip the tutorial", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", scn.src.kind === "lesson" ? "Skip the tutorial" : "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
 }
 function menuSheet() {
   const r = savedRun(), b = best(difficulty), tabs = seg("mode", [["endless", "Endless"], ["tactics", "King"], ["puzzles", "Puzzles"], ["create", "Create"]], mode);
   if (mode === "tactics") {
     const k = savedKing(), top = (store.json("kbest") || {})[bestKey(skill, kmoves)];
-    const sub = seg("kview", [["levels", "10 levels"], ["run", "Random run"]], kview), got = store.json("klevels") || {};
+    const sub = seg("kview", [["levels", "10 levels"], ["run", "Random run"]], kview), got = store.json("klevels") || {}, klearn = `<div class="row">${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>`;
     if (kview === "levels") return [`${tabs}<div class="stack"><h2>Take the king</h2><p>Every unit moves its own way, like chess. Take their king and keep yours.</p></div>${sub}
       <div class="stack"><h3>Enemy</h3>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
       <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>
-      <div class="battles">${KLEVELS.map((x, i) => btn("klevel", i, `<span>${i + 1}. ${x.name}</span><small>${x.brief}</small>${starText(got[levelKey(x.id, kmoves)] || 0)}`)).join("")}</div>`, btn("guide", "", "How units move", "quiet")];
+      <div class="battles">${KLEVELS.map((x, i) => btn("klevel", i, `<span>${i + 1}. ${x.name}</span><small>${x.brief}</small>${starText(got[levelKey(x.id, kmoves)] || 0)}`)).join("")}</div>`, klearn];
     return [`${tabs}<div class="stack"><h2>Take the king</h2><p>A new board every level. Spend the gold, face a bigger army. Lose your king and the run ends.</p></div>${sub}
       <div class="stack"><div class="between"><h3>Enemy</h3><span style="color:var(--dim)">${top > 1 ? "Best: level " + top : ""}</span></div>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
       <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>`,
-      (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "Start a new run", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + btn("guide", "", "How units move", "quiet"))];
+      (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "New run", "quiet")}${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "Rules", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + klearn)];
   }
   if (mode === "puzzles") {
     const got = store.json("strat") || {}, sub = seg("pview", [["daily", "Daily"], ["levels", "10 puzzles"], ["random", "Random"]], pview), learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time your shells, press Go and watch.</p></div>${sub}`;
@@ -830,7 +832,7 @@ function syncFight() {
   if (cool.lastElementChild.textContent !== txt) cool.lastElementChild.textContent = txt;
 }
 const ACT = {
-  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, brag: shareDaily,
+  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, klesson() { startKingLesson(); }, brag: shareDaily,
   sound() { soundOn = !soundOn; store.set("sound", soundOn ? "on" : "off"); if (soundOn) sfx.place(); paintHead(); },
   pause() { if (!paused) { paused = true; pointer = null; drag = null; sync(); } },
   resume() { paused = false; sync(); },
@@ -840,7 +842,7 @@ const ACT = {
   ammo(k) { ammo = k; paintAmmo(); syncFight(); }, stance(k) { const r = roster.find(r => r.id === chosen); if (r) r.stance = k; sync(); },
   pickup() { const r = roster.find(r => r.id === chosen); if (r) r.place = null; chosen = 0; sync(); }, unchoose() { chosen = 0; sync(); },
   kview(k) { kview = k; store.set("kview", k); sync(); }, pview(k) { pview = k; store.set("pview", k); sync(); }, randid(k) { randId = k; store.set("randid", k); sync(); },
-  klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { startKingLevel(kr.fixed, kr.src); }, ron() { randomPuzzle(false); }, rnew() { randomPuzzle(true); }, solve: showSolution,
+  klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { kingLesson() ? startKingLesson() : startKingLevel(kr.fixed, kr.src); }, ron() { randomPuzzle(false); }, rnew() { randomPuzzle(true); }, solve: showSolution,
   ekind(k) { openEditor(blankLevel(k)); keepDraft(); }, edraft() { const d = store.json("draft"); if (goodLevel(d)) openEditor(d); }, cedit(id) { const d = myLevels().find(x => x.id === id); if (d) openEditor(d); }, cplay(id) { const d = myLevels().find(x => x.id === id); if (d) playLevel(d, "custom"); },
   share(id) { sharing = myLevels().find(x => x.id === id) || null; shareNote = ""; sync(); }, unshare() { sharing = null; sync(); }, copy: copyCode, addlevel: addLevel,
   send() { navigator.share({ title: "Pike & Powder", text: `Play my Pike & Powder level “${sharing.name}”. Paste this into Create:\n${levelCode(sharing)}` }).catch(() => {}); },
@@ -1177,14 +1179,14 @@ function setPanel() {
     <div class="row push">${btn("kstart", "", kr.fixed ? "Start" : "Start level " + kr.level, "primary")}</div>`;
 }
 function planPanel() {
-  const u = byId(tac.sel), p = u && PIECE[u.type], busy = tac.queue.length > 0 || endAt > 0, z = u ? cellZone(u.c, u.r) : 0;
-  const text = busy ? "" : tac.arm ? "Tap a square. A shell does " + (2 + kr.up.blast) + " damage there and to the 4 squares beside it, friends included." :
+  const u = byId(tac.sel), p = u && PIECE[u.type], busy = tac.queue.length > 0 || endAt > 0, z = u ? cellZone(u.c, u.r) : 0, tut = kingLesson();
+  const text = busy ? "" : tut ? kingCoach(u, p, z) : tac.arm ? "Tap a square. A shell does " + (2 + kr.up.blast) + " damage there and to the 4 squares beside it, friends included." :
     u ? `<b>${u.side === "foe" ? "Enemy " + p.name.toLowerCase() : p.name}</b> ${z < 0 ? "Stuck in the bog: 1 square only." : p.how + (z > 0 && u.type === "bow" ? ", 4 from this hill" : "") + "."} ${p.beats ? "Beats " + PLURAL[p.beats] + "." : ""}${u.side === "you" && Object.keys(lunges(u)).length ? " Dashed: move, then attack." : ""}` :
     tac.doom ? '<b class="warn">Your king falls next turn.</b> Block, move him, or hit first.' : kr.level === 1 && tac.turn === 1 && tac.left === tac.moves ? (tac.moves > 1 ? "One unit can move and then attack, or split your moves between units. Attacking ends that unit's turn." : "You have 1 move a turn, so move a unit or attack with one.") : tac.left ? "Turn " + tac.turn + ". " + (tac.turn === STALL ? "Their guards are coming out. " : "") + "Tap a unit to see its moves. Arrows show the enemy's reply." : "Check the arrows, then end your turn.";
   panel.innerHTML = `<p class="role wrap">${text}</p>
     <div class="orders"><span class="pips" aria-label="${tac.left} moves left">${[...Array(tac.moves)].map((_, i) => `<i class="${i < tac.left ? "" : "used"}"></i>`).join("")}<span>${tac.left} ${tac.left === 1 ? "move" : "moves"}</span></span>
-      ${btn("undo", "", "Undo", "", busy || !tac.history.length)}${btn("shell", "", "Shell " + tac.shells, tac.arm ? "on" : "", busy || !tac.shells || !tac.left, `aria-pressed="${tac.arm}"`)}</div>
-    <div class="row push">${btn("endturn", "", "End turn", tac.left && !busy ? "calm" : "primary", busy)}</div>`;
+      ${btn("undo", "", "Undo", "", busy || !tac.history.length)}${btn("shell", "", "Shell " + tac.shells, tac.arm ? "on" : tut && tac.turn === 2 && tac.shells && tac.left && !u ? "hint" : "", busy || !tac.shells || !tac.left, `aria-pressed="${tac.arm}"`)}</div>
+    <div class="row push">${tut && tac.turn === 1 && tac.left === tac.moves ? btn("menu", "", "Skip") : ""}${btn("endturn", "", "End turn", tac.left && !busy ? "calm" : "primary" + (tut && !tac.left && !busy ? " hint" : ""), busy)}</div>`;
 }
 function cellOf(p) { return { c: clamp(Math.floor(p.x * COLS), 0, COLS - 1), r: clamp(Math.floor(p.y * ROWS), 0, ROWS - 1) }; }
 function planDown(p, id) {
@@ -1551,7 +1553,35 @@ function lessonSheet() {
   const w = scn.won, i = scn.src.i, alt = `<div class="row">${btn("new", "", "Play Endless", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`, run = savedRun() ? `<div class="row">${btn("menu", "", "Menu", "quiet")}</div>` : alt;
   if (!w) return [`<div class="stack"><h2>Not this time</h2><p>Your line-up is kept, so you can go again.</p></div>`, btn("retry", "", "Try again", "primary") + btn("menu", "", "Skip the tutorial", "quiet")];
   if (!i) return [`<div class="stack"><h2>Line held</h2><p>That's the fight. Endless is this, wave after wave, with gold to spend in between. The next lesson is about powder barrels.</p></div>`, btn("lesson", 1, "Next lesson", "primary") + run];
-  return [`<div class="stack"><h2>You're ready</h2><p>Every puzzle works like that. There's a new one each day, the same for everyone.</p></div>`, btn("daily", "", "Play today's puzzle", "primary") + run];
+  return [`<div class="stack"><h2>You're ready</h2><p>Every puzzle works like that. There's a new one each day, the same for everyone.</p></div>`, btn("daily", "", "Play today's puzzle", "primary") + `<div class="row">${btn("klesson", "", "King lesson", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`];
+}
+const KLESSON = {
+  id: "kl", name: "King lesson", par: 5, losses: 1, shells: 1,
+  map: [".......", ".......", ".......", ".......", ".^.....", "....~..", ".......", "......."],
+  pos: [["king", 3, 7], ["pike", 3, 5], ["sword", 2, 4], ["bow", 1, 5], ["cavalry", 5, 4]],
+  foe: [["king", 3, 0, "guard"], ["pike", 3, 2, "guard"], ["sword", 4, 2, "adv"]],
+};
+const kingLesson = () => !!kr && !!kr.src && kr.src.kind === "lesson";
+function startKingLesson() {
+  store.set("tut", "1"); mode = "tactics"; ed = null;
+  kr = { v: 1, fixed: KLESSON, src: { kind: "lesson" }, skill: "easy", moves: 2, level: 1, gold: 0, seed: 1, stage: "kset", up: { shells: 0, blast: 0, armor: 0, king: 0, bounty: 0, drill: 0 }, kills: 0, turns: 0, earned: 0, fallen: 0, roster: KLESSON.pos.map(([type, c, r], i) => ({ id: i + 1, type, c, r })), map: KLESSON.map, foe: KLESSON.foe, tough: 0, next: KLESSON.pos.length + 1 };
+  muster(); go("plan");
+}
+function kingCoach(u, p, z) {
+  if (tac.arm) return "<b>Tap any square</b> to drop your shell. It does 2 damage there and to the 4 squares beside it, friends included.";
+  if (u && u.side === "you") {
+    if (u.done || !tac.left) return `<b>${p.name}</b> ${u.done ? "already attacked this turn. Pick another unit or tap End turn." : "has no moves left. Tap End turn."}`;
+    if (Object.keys(lunges(u)).length) return `<b>${p.name}.</b> ${p.how}. Tap a square to move, or a <b>dashed enemy</b> to move and attack in one go.`;
+    if (reach(units, u).some(m => m.hit)) return `<b>${p.name}.</b> ${p.how}. Tap a highlighted enemy to hit it. Red corners mean an enemy can hit back there.`;
+    return `<b>${p.name}.</b> ${z < 0 ? "Stuck in the bog: 1 square only." : p.how + (z > 0 && u.type === "bow" ? ", 4 from this hill" : "") + "."} Tap a shaded square to move.`;
+  }
+  if (u) return `<b>Enemy ${p.name.toLowerCase()}.</b> ${p.how}. ${p.beats ? "Beats " + PLURAL[p.beats] + "." : "Take him to win."}`;
+  if (!tac.left) return "<b>No moves left.</b> Check the enemy's arrow, then tap <b>End turn</b>.";
+  if (tac.doom) return '<b class="warn">Your king falls next turn.</b> Block, move him, or hit the attacker first.';
+  if (tac.turn === 1 && tac.left === tac.moves) return "<b>Tap one of your units</b> to see its moves. You get 2 moves a turn—the arrow shows the enemy's reply.";
+  if (tac.turn === 1) return "<b>1 move left.</b> Move another unit, attack, or try your Shell.";
+  if (tac.turn === 2 && tac.shells) return "<b>Take the enemy king</b> (crown) to win. Your <b>Shell</b> blasts a cross of 5 squares whenever you need it.";
+  return `<b>Turn ${tac.turn}.</b> Take the enemy king and keep yours. You can Undo anytime.`;
 }
 
 /* ───────── Daily puzzle: one a day, the same for everyone ─────────
@@ -1628,7 +1658,14 @@ function startKingLevel(b, src) {
 function kGoals() { const b = kr.fixed, w = tac.result === "won"; return [["Take the enemy king", w], [`Win by turn ${b.par}`, w && tac.turn <= b.par], [b.losses ? `Lose ${b.losses} or fewer` : "Lose no one", w && tac.lost <= b.losses]]; }
 function kingDone() {
   const b = kr.fixed, w = tac.result === "won", s = kr.src, i = s.kind === "list" ? s.i : -1, next = i >= 0 && i + 1 < KLEVELS.length;
-  const undo = !w && kr.skill === "easy" && tac.history.length ? btn("undo", "", "Undo and keep playing", "primary") : "", again = btn("kagain", "", w ? "Play again" : "Try again", undo || (w && next) ? "quiet" : "primary"), back = s.kind === "test" ? btn("eback", "", "Back to editing", w ? "primary" : "quiet") : btn("menu", "", s.kind === "custom" ? "My levels" : "All levels", "quiet");
+  const undo = !w && kr.skill === "easy" && tac.history.length ? btn("undo", "", "Undo and keep playing", "primary") : "";
+  if (kingLesson()) {
+    if (w) return [`<div class="stack"><h2>King taken</h2><p>That's Take the king. Read the enemy's arrows, use flanks and hills, and guard your crown.</p></div>`,
+      btn("klevel", 0, "Play 1. First steps", "primary") + `<div class="row">${btn("klesson", "", "Replay", "quiet")}${btn("menu", "", "All levels", "quiet")}</div>`];
+    return [`<div class="stack"><h2>Your king fell</h2><p>Undo to try a different move, or restart the lesson.</p></div>`,
+      `${undo || btn("klesson", "", "Try again", "primary")}<div class="row">${undo ? btn("klesson", "", "Restart", "quiet") : ""}${btn("menu", "", "Skip the tutorial", "quiet")}</div>`];
+  }
+  const again = btn("kagain", "", w ? "Play again" : "Try again", undo || (w && next) ? "quiet" : "primary"), back = s.kind === "test" ? btn("eback", "", "Back to editing", w ? "primary" : "quiet") : btn("menu", "", s.kind === "custom" ? "My levels" : "All levels", "quiet");
   return [`<div class="stack"><h2>${w ? "King taken" : "Your king fell"}</h2><p>${esc(b.name)}, turn ${tac.turn}, ${SKILL[kr.skill].name}${(kr.moves || 2) === 2 ? "" : `, ${kr.moves} ${kr.moves > 1 ? "moves" : "move"}`}.</p></div>${w ? goalList(kGoals()) : ""}`,
     `${undo}${w && next ? btn("klevel", i + 1, "Next: " + KLEVELS[i + 1].name, "primary") : ""}<div class="row">${again}${back}</div>`];
 }

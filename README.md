@@ -6,7 +6,7 @@ Hold the line in real time, take the king on a chess-like board, solve determini
 - **iPhone / iPad (offline app):** Open the play link in Safari → **Share** → **Add to Home Screen** (installs fullscreen with offline caching).
 - **Android APK (offline):** [Download latest release](https://github.com/jakobwrites/pike-and-powder/releases/latest)
 
-New players start with a short playable tutorial.
+New players start with a short playable tutorial, and Take the King includes its own playable lesson under **How to play**.
 
 ## Modes
 
@@ -22,4 +22,4 @@ The entire game lives in [`index.html`](index.html) with zero external dependenc
 
 ## Version
 
-`v1.4.1` — see the changelog at the top of [`index.html`](index.html).
+`v1.4.2` — see the changelog at the top of [`index.html`](index.html).

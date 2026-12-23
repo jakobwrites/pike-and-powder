@@ -1,4 +1,4 @@
-const CACHE = "pike-and-powder-v1.4.1";
+const CACHE = "pike-and-powder-v1.4.2";
 const ASSETS = [
   "./",
   "./index.html",
