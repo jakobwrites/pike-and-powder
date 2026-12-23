@@ -1,10 +1,14 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.3.1
+  Pike & Powder  v1.4.1
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.4.1  2026-12-23  Fixed: daily results always share the game's link, and replaying a solved daily no longer mixes that try's
+                     stars with the recorded result. Home screen install and offline support merged back in.
+  1.4.0  2026-12-23  Tutorial: two short playable lessons, shown to new players first. Daily puzzle: the same one for everyone,
+                     with a streak and a result to share.
   1.3.1  2026-12-23  Fixed: peeked puzzle wins no longer show gold stars, Take the king setup panel won't clip on narrow
                      screens, and 10-level stars are tracked separately per move count.
   1.3.0  2026-12-23  Take the king: choose 1 to 4 moves per turn. OLED black is the default background.
@@ -32,7 +36,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.3.1">
+<meta name="version" content="1.4.1">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -199,6 +203,7 @@
     #scrim { display: none; }
     #sheet { top: 0; bottom: auto; max-height: 100%; border-radius: 20px; }
   }
+  button.hint { box-shadow: 0 0 0 2px var(--you); }
   @media (prefers-reduced-motion: reduce) { #sheet { animation: none; } button, #scrim { transition: none; } }
 </style>
 </head>
@@ -219,7 +224,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.3.1";
+const VERSION = "1.4.1";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -313,7 +318,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 function loadPrefs() {
   const d = store.get("diff"); if (DIFFS.some(x => x.id === d)) difficulty = d;
   const z = parseFloat(store.get("zoom") || ""); if (z >= 0.6 && z <= 1.6) userZoom = z;
-  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = store.get("pview") === "random" ? "random" : "levels"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
+  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = ["levels", "random"].includes(store.get("pview")) ? store.get("pview") : "daily"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
   const s = store.json("look");
   if (s) {
     if (HEX.test(s.you)) youColor = s.you;
@@ -387,12 +392,12 @@ function terrainAt(x, y) {   // looked up on a fine grid that fills in as it's u
 }
 
 function rollLevel(n) { const d = diff(); return rollFoes(d.start + (n - 1) * d.step, d.w, n >= 3); }
-function rollFoes(left, w, riders) {
+function rollFoes(left, w, riders, R = Math.random) {
   let need = 3, guard = 0; const out = [];
   while ((left > 0 || need > 0) && guard++ < 800) {
     const room = left - Math.max(0, need - 1), opts = FOES.filter(t => TYPES[t].score <= room && (t !== "rider" || riders)), bag = [];
     for (const t of opts.length ? opts : ["grunt"]) for (let i = 0; i < w[t]; i++) bag.push(t);
-    const pick = bag[Math.floor(Math.random() * bag.length)];
+    const pick = bag[Math.floor(R() * bag.length)];
     out.push(pick); left -= TYPES[pick].score; if (need > 0) need--;
   }
   return out;
@@ -490,7 +495,7 @@ function foeSpots() { return scn ? scn.p.foe.map(([type, x, y]) => ({ type, x, y
 function startFight() {
   if (!placed().length) return;
   saveRun(); clearFx(); chosen = 0; if (planned()) { resetPlan(); scn.shell = 0; scn.arm = false; scn.msg = ""; } ammo = "powder"; if (scn && !scnLeft("powder")) ammo = scnLeft("smoke") ? "smoke" : "rally";
-  fieldArmies();
+  fieldArmies(); if (scn && scn.src.kind === "daily") dailyTry();
   startHp = { you: sumHp("you"), foe: sumHp("foe") };
   wave = { gold: 0, lost: 0 }; tapReady = now; wasReady = true; endAt = 0;
   sfx.start(); go("fight");
@@ -702,7 +707,7 @@ function settingsSheet() {
     <div class="stack"><h3>Background</h3>${seg("oled", [["0", "Dark"], ["1", "OLED black"]], oled ? "1" : "0")}</div>
     <div class="stack"><h3>Unit art</h3>${seg("art", [["icons", "Icons"], ["emoji", "Emoji"]], art)}</div>
     <div class="stack"><h3>Unit size</h3>${seg("zoom", [["0.8", "Small"], ["1", "Normal"], ["1.25", "Large"], ["1.5", "Largest"]], String([0.8, 1, 1.25, 1.5].reduce((a, b) => Math.abs(b - userZoom) < Math.abs(a - userZoom) ? b : a)))}</div>`,
-    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
+    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", scn.src.kind === "lesson" ? "Skip the tutorial" : "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
 }
 function menuSheet() {
   const r = savedRun(), b = best(difficulty), tabs = seg("mode", [["endless", "Endless"], ["tactics", "King"], ["puzzles", "Puzzles"], ["create", "Create"]], mode);
@@ -719,16 +724,17 @@ function menuSheet() {
       (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "Start a new run", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + btn("guide", "", "How units move", "quiet"))];
   }
   if (mode === "puzzles") {
-    const got = store.json("strat") || {}, sub = seg("pview", [["levels", "10 puzzles"], ["random", "Random"]], pview), head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time your shells, press Go and watch.</p></div>${sub}`;
-    if (pview === "levels") return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, btn("guide", "", "Field guide", "quiet")];
+    const got = store.json("strat") || {}, sub = seg("pview", [["daily", "Daily"], ["levels", "10 puzzles"], ["random", "Random"]], pview), learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time your shells, press Go and watch.</p></div>${sub}`;
+    if (pview === "daily") return dailySheet(head, learn);
+    if (pview === "levels") return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, learn];
     const sv = store.json("rpuz"), on = sv && RAND[sv.id] && goodPuzzle(sv.p), n = (store.json("rwins") || {})[randId] || 0;
     return [`${head}<div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${n ? n + " solved" : ""}</span></div>${seg("randid", Object.keys(RAND).map(k => [k, RAND[k].name]), randId)}<p>A new puzzle every time. Each one is tested first, so there's always a way to win.</p></div>`,
-      (on ? btn("ron", "", `Continue your ${RAND[sv.id].name.toLowerCase()} puzzle`, "primary") + `<div class="row">${btn("rnew", "", "New puzzle", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>` : btn("rnew", "", "Play", "primary") + btn("guide", "", "Field guide", "quiet"))];
+      (on ? btn("ron", "", `Continue your ${RAND[sv.id].name.toLowerCase()} puzzle`, "primary") + `<div class="row">${btn("rnew", "", "New puzzle", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>` : btn("rnew", "", "Play", "primary") + learn)];
   }
   if (mode === "create") return createSheet(tabs);
-  return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>
+  return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>${dailyCard()}
     <div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${b > 1 ? "Best: level " + b : ""}</span></div>${seg("diff", DIFFS.map(d => [d.id, d.name]), difficulty, "three")}</div>`,
-    (r ? btn("continue", "", `Continue level ${r.level}, ${DIFFS.find(d => d.id === r.runDiff).name}`, "primary") + btn("new", "", "Start a new run", "quiet") : btn("new", "", "Play", "primary"))];
+    (r ? btn("continue", "", `Continue level ${r.level}, ${DIFFS.find(d => d.id === r.runDiff).name}`, "primary") + `<div class="row">${btn("new", "", "Start a new run", "quiet")}${btn("lesson", 0, "How to play", "quiet")}</div>` : btn("new", "", "Play", "primary") + btn("lesson", 0, "How to play", "quiet"))];
 }
 function shopSheet() {
   const ups = Object.keys(UPS).map(k => {
@@ -787,9 +793,9 @@ function sync() {
       panel.innerHTML = `<p class="role"><b>${TYPES[pick.type].name}</b> ${STANCE[st][1]}</p>${seg("stance", Object.keys(STANCE).map(k => [k, STANCE[k][0]]), st)}
         <div class="row push">${btn("pickup", "", "Pick up")}${btn("unchoose", "", "Done", "primary")}</div>`;
     } else if (planned()) planSetupPanel();
-    else panel.innerHTML = `<p class="role">${scn && !placed().length ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : left ? `<b>${TYPES[on].name}</b> ${TYPES[on].role}` : scn ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : "Drag to move a unit, tap it to give it orders"}</p>
+    else panel.innerHTML = `<p class="role">${lesson() ? coach() : scn && !placed().length ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : left ? `<b>${TYPES[on].name}</b> ${TYPES[on].role}` : scn ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : "Drag to move a unit, tap it to give it orders"}</p>
       <div class="chips">${YOURS.map(t => { const n = unplaced(t).length; return btn("pick", t, `${glyph(t)}<span>${TYPES[t].name}</span><span class="count">${n || ""}</span>`, n && on === t ? "on" : "", !n, `aria-label="${TYPES[t].name}, ${n} to place"`); }).join("")}</div>
-      <div class="row push">${left ? btn("auto", "", "Auto-deploy") : btn("clear", "", "Clear")}${btn("fight", "", "Fight", "primary", !placed().length)}</div>`;
+      <div class="row push">${lesson() ? btn("menu", "", "Skip") : left ? btn("auto", "", "Auto-deploy") : btn("clear", "", "Clear")}${btn("fight", "", "Fight", "primary", !placed().length)}</div>`;
     panel.querySelector(".role").classList.toggle("wrap", !!scn && !pick);
     if (!paused) saveRun();
   } else if (state === "fight" && planned()) {
@@ -810,19 +816,21 @@ function sync() {
 function paintAmmo() {
   const box = $("ammo"); if (!box) return;
   box.innerHTML = seg("ammo", Object.keys(AMMO).map(k => [k, AMMO[k][0] + (scn && scnLeft(k) !== Infinity ? " " + scnLeft(k) : "")]), ammo);
+  if (lesson()) { box.innerHTML = `<p class="role wrap" id="coach" aria-live="polite">${coach()}</p>`; return; }
   if (scn) box.querySelectorAll("button").forEach(b => { b.disabled = scnLeft(b.dataset.arg) <= 0; });
 }
 function syncFight() {
   const cool = $("cool"), clock = $("clock"); if (!cool && !clock) return;
   for (const s of ["you", "foe"]) { $("hp-" + s).style.transform = `scaleX(${clamp(sumHp(s) / startHp[s], 0, 1)})`; $("n-" + s).textContent = living(s).length; }
   if (clock) { clock.textContent = scn.t.toFixed(1) + "s"; return; }
-  const left = Math.max(0, tapReady - now), deny = now < denyUntil;
+  const left = Math.max(0, tapReady - now), deny = now < denyUntil, tip = $("coach"); if (tip && tip.innerHTML !== coach()) tip.innerHTML = coach();
   cool.firstElementChild.style.transform = `scaleX(${1 - left / tapCd()})`;
   cool.className = "push" + (left <= 0 ? " ready" : "") + (deny ? " deny" : "");
   const txt = left <= 0 ? "Tap the field to " + AMMO[ammo][1] : "Reloading " + left.toFixed(1) + "s";
   if (cool.lastElementChild.textContent !== txt) cool.lastElementChild.textContent = txt;
 }
 const ACT = {
+  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, brag: shareDaily,
   sound() { soundOn = !soundOn; store.set("sound", soundOn ? "on" : "off"); if (soundOn) sfx.place(); paintHead(); },
   pause() { if (!paused) { paused = true; pointer = null; drag = null; sync(); } },
   resume() { paused = false; sync(); },
@@ -872,7 +880,7 @@ document.addEventListener("keydown", e => {
   else if (state === "fight" && !paused && "123".includes(e.key)) { const k = Object.keys(AMMO)[e.key - 1]; if (!scn || scnLeft(k) > 0) ACT.ammo(k); }
   else if (state === "setup" && !paused && e.key >= "1" && e.key <= "5") { const t = YOURS[e.key - 1]; if (unplaced(t).length) ACT.pick(t); }
 });
-document.addEventListener("visibilitychange", () => { if (document.hidden && (state === "fight") && !paused) ACT.pause(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && (state === "fight") && !paused) ACT.pause(); else if (!document.hidden && state === "menu" && !sharing && mode !== "create") sync(); });
 
 /* ───────── Take the king: a board, chess-style moves, no clock and no luck ───────── */
 const COLS = 7, ROWS = 8;
@@ -1368,8 +1376,8 @@ function trial(p, plan) {
   return out;
 }
 /* A random plan: anywhere in camp, any stance, shells on things that go bang. bare = leave the kegs, bridges and gates alone. */
-function guess(p, bare) {
-  const R = Math.random, you = [];
+function guess(p, bare, R = Math.random) {
+  const you = [];
   for (const type of p.you) { let q; for (let i = 0; i < 20; i++) { q = { x: 0.08 + R() * 0.84, y: 0.67 + R() * 0.27 }; if (!you.some(o => Math.hypot(o.x - q.x, (o.y - q.y) * PASPECT) < 0.07)) break; } you.push({ type, ...q, stance: ["auto", "hold", "charge"][Math.floor(R() * 3)] }); }
   const marks = [...(p.kegs || []).map(([x, y]) => ({ x, y })), ...(p.wall ? p.wall.gaps.map(x => ({ x, y: p.wall.y })) : [])], shells = [];
   for (let i = 0; i < p.shells; i++) { const m = !bare && marks.length ? marks[Math.floor(R() * marks.length)] : { x: 0.1 + R() * 0.8, y: 0.15 + R() * 0.4 }; if (bare && marks.some(k => Math.hypot(k.x - m.x, (k.y - m.y) * PASPECT) < 0.17)) continue; shells.push({ x: m.x, y: m.y, t: Math.round((0.5 + R() * 10) * 4) / 4 }); }
@@ -1381,8 +1389,8 @@ const RAND = {
   normal: { name: "Normal", budget: 11, w: { rider: 4, grunt: 9,  shot: 3, brute: 4, captain: 2 }, squad: 3, most: 6, need: 2, tries: 90 },
   hard:   { name: "Hard",   budget: 16, w: { rider: 4, grunt: 8,  shot: 4, brute: 5, captain: 3 }, squad: 4, most: 3, need: 1, tries: 110 },
 };
-function rollPuzzle(id) {
-  const k = RAND[id], R = Math.random, pick = a => a[Math.floor(R() * a.length)], foe = layoutFoes(rollFoes(k.budget + Math.floor(R() * 4), k.w, true)).map(f => [f.type, +(f.x + (R() - 0.5) * 0.05).toFixed(3), +f.y.toFixed(3)]);
+function rollPuzzle(id, R = Math.random) {
+  const k = RAND[id], pick = a => a[Math.floor(R() * a.length)], foe = layoutFoes(rollFoes(k.budget + Math.floor(R() * 4), k.w, true, R)).map(f => [f.type, +(f.x + (R() - 0.5) * 0.05).toFixed(3), +f.y.toFixed(3)]);
   const you = [pick(["pike", "pike", "sword"])]; while (you.length < k.squad) you.push(pick(YOURS));
   const p = { id: "random", watch: true, name: "Random puzzle", seed: 1 + Math.floor(R() * 99999), goal: "Defeat every enemy", brief: "", you, shells: 1 + (R() < 0.4 ? 1 : 0), kegs: [], foe };
   const kind = R(); if (kind < 0.4) p.wall = { y: +(0.4 + R() * 0.12).toFixed(3), kind: kind < 0.25 ? "river" : "wall", gaps: R() < 0.45 ? [+(0.2 + R() * 0.2).toFixed(2), +(0.6 + R() * 0.2).toFixed(2)] : [+(0.25 + R() * 0.5).toFixed(2)] };
@@ -1421,7 +1429,7 @@ function randomPuzzle(fresh) {
   go("making"); const id = randId; makePuzzle(id, p => { store.set("rpuz", { id, p }); beginScn(p, { kind: "random", id }); });
 }
 function showSolution() {
-  const s = scn.p.sol; if (!s) return; scn.peek = true; s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; }); scn.shells = s.shells.map(x => ({ ...x, id: uid(), fired: false })); scn.shell = chosen = 0; scn.msg = scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
+  const s = scn.p.sol; if (!s) return; scn.peek = true; if (scn.src.kind === "daily") dailyPeek(); s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; }); scn.shells = s.shells.map(x => ({ ...x, id: uid(), fired: false })); scn.shell = chosen = 0; scn.msg = scn.src.kind === "daily" ? "This plan works, but it won't count for today." : scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
 }
 /* ── Plan and watch ── */
 const KEG = { r: 0.18, dmg: 45, fuse: 0.3 }, PLAN_MAX = 12;
@@ -1448,7 +1456,7 @@ function endWatch() {   // a failed plan goes straight back to the drawing board
   const foes = living("foe").length, you = living("you").length; scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t;
   if (won) return endPuzzle();
   scn.fails++;
-  scn.msg = scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works."; banner = ""; retryPuzzle();
+  scn.msg = scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works" + (scn.src.kind === "daily" && !dailyState(scn.src.n).won ? ", but then today won't count." : "."); banner = ""; retryPuzzle();
 }
 function stopWatch() { if (!endAt) { scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
 function marks() { return [...scn.kegs, ...(scn.wall ? scn.wall.gaps.map(g => ({ x: g.x, y: scn.wall.y })) : [])]; }
@@ -1468,13 +1476,13 @@ function shellDown(p, id) {
 }
 function planSetupPanel() {
   const on = nextType(), left = unplaced().length, x = theShell(), room = scn.p.shells - scn.shells.length;
-  if (x) { panel.innerHTML = `<p class="role wrap"><b>Shell lands at <span id="st">${x.t.toFixed(2)}s</span>.</b> ${scn.last ? "The figures show where everyone was at that moment last time." : "Press Go once and you'll see where everyone is at each second."}</p>
+  if (x) { panel.innerHTML = `<p class="role wrap"><b>Shell lands at <span id="st">${x.t.toFixed(2)}s</span>.</b> ${lesson() && !scn.last ? coach() : scn.last ? "The figures show where everyone was at that moment last time." : "Press Go once and you'll see where everyone is at each second."}</p>
       <div class="time">${btn("tminus", "", "−", "", false, 'aria-label="Earlier"')}<input id="sr" type="range" min="0.25" max="${PLAN_MAX}" step="0.25" value="${x.t}" aria-label="Landing time in seconds">${btn("tplus", "", "+", "", false, 'aria-label="Later"')}</div>
       <div class="row push">${btn("tdrop", "", "Remove")}${btn("tdone", "", "Done", "primary")}</div>`; return; }
-  const text = scn.arm ? "Tap where the shell should land. It snaps to kegs, bridges and gates." : scn.msg ? `<b>${scn.msg}</b> ${scn.shells.length ? "Tap your shell to see where everyone was." : "Trails show your last try."}` : !placed().length || !left ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : `<b>${TYPES[on].name}</b> ${TYPES[on].role}`;
+  const text = lesson() && !scn.msg ? coach() : scn.arm ? "Tap where the shell should land. It snaps to kegs, bridges and gates." : scn.msg ? `<b>${scn.msg}</b> ${scn.shells.length ? "Tap your shell to see where everyone was." : "Trails show your last try."}` : !placed().length || !left ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : `<b>${TYPES[on].name}</b> ${TYPES[on].role}`;
   panel.innerHTML = `<p class="role wrap">${text}</p>
     <div class="chips">${YOURS.map(t => { const n = unplaced(t).length; return btn("pick", t, `${glyph(t)}<span>${TYPES[t].name}</span><span class="count">${n || ""}</span>`, n && on === t ? "on" : "", !n, `aria-label="${TYPES[t].name}, ${n} to place"`); }).join("")}</div>
-    <div class="row push">${btn("tarm", "", "Shell " + room, scn.arm ? "on" : "", !room, `aria-pressed="${scn.arm}"`)}${btn("clear", "", "Clear", "", !placed().length && !scn.shells.length)}${btn("fight", "", "Go", "primary", !placed().length)}</div>`;
+    <div class="row push">${btn("tarm", "", "Shell " + room, scn.arm ? "on" : lesson() && !left && room ? "hint" : "", !room, `aria-pressed="${scn.arm}"`)}${lesson() && !scn.last ? btn("menu", "", "Skip") : btn("clear", "", "Clear", "", !placed().length && !scn.shells.length)}${btn("fight", "", "Go", "primary", !placed().length)}</div>`;
 }
 function barrel(x, y, hot) {
   const k = Math.max(7, 10 * pxScale()); ctx.save(); ctx.translate(x * W, y * H); if (hot) ctx.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
@@ -1504,12 +1512,99 @@ function drawPlanOver() {
 function retryPuzzle() { clearFx(); units = []; endAt = 0; Object.assign(scn, { lost: 0, t: 0, acc: 0, used: { powder: 0, smoke: 0, rally: 0 }, won: false }); resetPlan(); go("setup"); }
 function scnLeft(k) { if (scn.p.watch) return 0; const n = scn.p.ammo[k]; return n == null ? Infinity : n - scn.used[k]; }
 function scnGoals() { const s = scnView(); return [[scn.p.goal, scn.won], ...(scn.p.stars || [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]]).map(([text, ok]) => [text, scn.won && ok(s)])]; }
-function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
+function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "daily" && !scn.peek) dailyWin(n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
 function puzzleSheet() {
+  if (lesson()) return lessonSheet(); if (scn.src.kind === "daily" && scn.won) return dailyDone();
   const s = scn.src, next = s.kind === "list" && s.i + 1 < PUZZLES.length, w = scn.won;
   const main = w && s.kind === "random" ? btn("rnew", "", "Next random puzzle", "primary") : w && next ? btn("puzzle", s.i + 1, "Next: " + PUZZLES[s.i + 1].name, "primary") : w && s.kind === "test" ? btn("eback", "", "Back to editing", "primary") : btn("retry", "", w ? "Play again" : "Retry", "primary");
   const back = s.kind === "test" ? (w ? "" : btn("eback", "", "Back to editing", "quiet")) : btn("menu", "", s.kind === "custom" ? "My levels" : "All puzzles", "quiet");
   return [`<div class="stack"><h2>${w ? "Solved" : "Not this time"}</h2><p>${w ? esc(scn.p.name) + ", " + scn.t.toFixed(1) + " seconds." : scn.p.goal + ". Your line-up is kept, so you can adjust it."}</p></div>${w ? (scn.peek ? `<p>${s.kind === "list" ? "No stars earned because the plan was shown." : "Not counted because the plan was shown."}</p>` : goalList(scnGoals())) : ""}`, main + `<div class="row">${w ? btn("retry", "", "Replay", "quiet") : ""}${back}</div>`];
+}
+
+/* ───────── Tutorial: two short lessons on real battles ───────── */
+const LESSONS = [
+  { id: "l1", name: "Lesson 1", seed: 53, goal: "Hold the line", brief: "", you: ["pike", "sword", "bow"], shells: 0, ammo: { smoke: 0, rally: 0 }, kegs: [],
+    foe: [["grunt", 0.4, 0.2], ["grunt", 0.5, 0.21], ["grunt", 0.6, 0.2], ["grunt", 0.45, 0.13], ["grunt", 0.55, 0.13]] },
+  { id: "l2", watch: true, name: "Lesson 2", seed: 53, goal: "Defeat every enemy", brief: "", you: ["pike", "bow"], shells: 1, kegs: [[0.34, 0.44], [0.5, 0.44], [0.66, 0.44]],
+    foe: [["grunt", 0.32, 0.18], ["grunt", 0.44, 0.18], ["grunt", 0.56, 0.18], ["grunt", 0.68, 0.18], ["grunt", 0.38, 0.12], ["grunt", 0.5, 0.12], ["grunt", 0.62, 0.12]],
+    sol: { you: [{ type: "pike", x: 0.5, y: 0.72, stance: "hold" }, { type: "bow", x: 0.5, y: 0.82, stance: "auto" }], shells: [{ x: 0.5, y: 0.44, t: 4 }] } },
+];
+const lesson = () => !!scn && scn.src.kind === "lesson";
+/* The first fight waits until the player has fired a shell. */
+const waiting = () => lesson() && !planned() && state === "fight" && !endAt && scn.t > 1.4 && !scn.used.powder;
+function startLesson(i) { store.set("tut", "1"); beginScn(LESSONS[i], { kind: "lesson", i }); }
+/* True once, for someone who has never played. False when storage is blocked, or they'd get the tutorial on every visit. */
+function newcomer() {
+  if (["tut", "run", "best", "strat", "klevels", "krun", "kbest", "customs", "draft", "rpuz", "rwins", "daily", "look", "mode", "diff", "zoom", "sound"].some(k => store.get(k) !== null)) return false;
+  store.set("tut", "1"); return store.get("tut") !== null;
+}
+function coach() {
+  const left = unplaced().length;
+  if (state === "fight") return !scn.used.powder ? "<b>Tap the enemies</b> to fire a shell. Your shells never hurt your own side." : now < tapReady ? "<b>Reloading.</b> Your troops fight on their own. Fire again when the bar fills." : "<b>Loaded.</b> Tap the enemies again.";
+  if (left) return `<b>Tap below the dashed line</b> to place your troops. ${left} to go.`;
+  if (!planned()) return "<b>Press Fight.</b> You can drag a unit to move it first.";
+  if (scn.arm) return "<b>Tap the middle barrel.</b> One blast sets off the others.";
+  if (theShell()) return "They walk past the barrels at about 4 seconds. <b>Set it to 4.00s</b>, then tap Done.";
+  return scn.shells.length ? "<b>Press Go</b> and watch. If it fails, change the time and try again." : "Here you plan first, then watch. <b>Tap Shell.</b>";
+}
+function lessonSheet() {
+  const w = scn.won, i = scn.src.i, alt = `<div class="row">${btn("new", "", "Play Endless", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`, run = savedRun() ? `<div class="row">${btn("menu", "", "Menu", "quiet")}</div>` : alt;
+  if (!w) return [`<div class="stack"><h2>Not this time</h2><p>Your line-up is kept, so you can go again.</p></div>`, btn("retry", "", "Try again", "primary") + btn("menu", "", "Skip the tutorial", "quiet")];
+  if (!i) return [`<div class="stack"><h2>Line held</h2><p>That's the fight. Endless is this, wave after wave, with gold to spend in between. The next lesson is about powder barrels.</p></div>`, btn("lesson", 1, "Next lesson", "primary") + run];
+  return [`<div class="stack"><h2>You're ready</h2><p>Every puzzle works like that. There's a new one each day, the same for everyone.</p></div>`, btn("daily", "", "Play today's puzzle", "primary") + run];
+}
+
+/* ───────── Daily puzzle: one a day, the same for everyone ─────────
+   Each entry is "layout.plan": the seed of a random puzzle and of a plan proven to beat it, 364 days in a row, then it starts over.
+   Changing rollPuzzle, guess, rollFoes, layoutFoes, RAND, unit stats or the fight rules changes these puzzles: rebuild the list if you do. */
+const DAILY = "7.q 336.o 66b.1i 99o.1a ccl.3 ffr.g ij8.b llv.1i op4.n rst.1m uvj.23 xyg.10 111w.3 144v.6 177s.14 1ab4.1g 1ddy.g 1ghp.8 1jk7.2l 1mna.5 1pqc.x 1sth.e 1vwi.1i 1z00.7 2230.6 255t.l 2891.6 2bde.j 2efo.6 2hia.2c 2kli.f 2np0.35 2qrz.n 2tuy.5 2wxz.1 3013.m 334e.1q 3678.1c 39ar.3c 3cdg.1s 3fgi.6 3ijl.9 3lmq.1i 3oqc.u 3rsx.d 3uwf.13 3xz5.s 4136.6 445n.6 478i.4 4abm.11 4dfm.1z 4ghy.1j 4jle.12 4mo4.12 4pra.2 4sua.o 4vxj.3 4z0i.1s 523m.a 556t.27 58am.1j 5bd5.6 5eg5.26 5hj7.f 5kma.a 5nps.29 5qsp.l 5tvt.a 5wzo.19 601t.x 635a.u 668a.o 69b5.2q 6cec.q 6fhg.1 6ikl.12 6lnx.15 6oqt.6 6ru3.12 6ux1.1v 6y07.2s 713b.t 7469.6 779h.11 7acj.13 7dfr.1g 7gip.12 7jm6.s 7mox.e 7ps5.v 7svf.22 7vya.w 7z1m.10 824l.2i 857q.2y 88ap.1e 8bej.s 8egy.6 8hkq.2i 8knc.q 8nqe.o 8qtf.2l 8twh.10 8wzr.k 902r.1i 9360.1j 9694.1i 99cj.1s 9cf9.k 9fj4.m 9iln.9 9loi.o 9orl.y 9rvc.v 9uxt.n 9y1h.y a14h.h a47s.19 a7ap.m aade.21 adh1.26 agjq.1g ajmt.2s amq8.11 apt2.1 asw5.y avza.1q az2f.9 b25d.2y b59d.23 b8dc.8 bber.o bei2.m bhky.6 bko1.l bnrh.i bque.11 btxx.8 bx0r.h c044.27 c36q.y c6a6.1d c9cz.f ccg8.13 cfj9.e cimc.l clpj.g cosr.f crvp.1h cuyw.f cy1x.1n d16s.1 d486.c d7c9.m daee.5 ddhg.1v dgkl.10 djns.m dmqr.14 dpu8.r dsx3.10 dw07.1h dz3g.2c e269.f e59g.3h e8ct.7 ebfs.9 eeis.u ehlx.6 ekoz.21 ens1.11 eqv6.h ety9.1 ex1s.2 f04j.m f37p.5 f6b0.y f9fk.u fchq.h ffk1.c finm.n flqj.d fotj.4 frwi.4 fuzl.12 fy2u.1 g15t.14 g49a.1 g7c9.x gaf6.21 gdi9.w gglf.2e gjoh.f gmsw.a gpvh.1h gsxu.a gw1f.g gz48.3 h278.d h5ap.l h8dy.t hbgm.1h hejl.1n hhmz.2h hkq3.9 hnt1.2a hqw8.2f htzb.t hx3b.w i05i.a i396.1o i6bn.g i9et.35 ichw.2a ifky.q iioh.2 ilra.1d ioui.1o iry2.1h iv0r.3h iy3o.2r j16t.c j49w.1 j7cz.1w jag6.14 jdjc.12 jgme.2u jjpq.12 jmsh.o jpwe.5 jsyq.1j jw2e.2i jz5j.p k282.1 k5bu.22 k8eb.o kbid.10 kekk.1 khnx.j kkqt.2f knu8.10 kqwx.c ku06.c kx3c.1 l06l.1b l39i.2i l6ch.1g l9fp.24 lcjk.4 lfly.7 lip0.m lls9.21 lovk.5 lryc.m lv1i.12 ly4v.26 m17s.7 m4b7.m m7dw.5 magy.1g mdk4.c mgn8.37 mjr2.u mmtp.f mpx1.k mszp.7 mw2p.3 mz66.29 n290.l n5c7.25 n8fc.1 nbik.9 nem8.10 nhoq.9 nkrq.1g nnuy.f nqy2.24 nu24.5 nx45.5 o07i.20 o3a9.1i o6dl.6 o9hk.11 ocjl.8 ofn7.x oipy.2 olsy.1x oow1.j orzg.o ov2u.n oy5j.6 p18p.c p4bm.m p7f0.a pai9.28 pdkz.7 pgo8.n pjrg.2q pmuf.x ppxr.c pt0j.4 pw3t.1s pz89.z q2a2.11 q5d6.l q8gh.o qbk9.m qem9.b qhpq.10 qksj.q qnvo.z qqyv.y qu28.m qx61.z r086.1d r3br.v r6e9.b r9hl.2f rckw.2a rfo1.6 rira.g rltu.7 roy1.o rs0l.15 rv3o.18 ry6d.2q s1a4.1 s4d2.6 s7fp.q sait.21 sdlt.14 sgox.q sjs1.2p smvc.1h spz7.j st1i.14 sw4m.11 sz7q.1z t2au.t t5dt.o t8h0.8 tbk1.5 tenm.w thqi.s tktj.1f tnwm.7 tqzz.m tu2p.d tx66.1c u095.s u3c1.y u6fp.1q u9j3.x ucma.1 ufop.c uisd.2 uluq.1o uoyh.27 us12.4 uv47.1f uy7q.c v1ak.a v4de.a".split(" ");
+const HOME = "https://jakobwrites.github.io/pike-and-powder/";   // where shared results send people, also from the app
+const DAY0 = Date.UTC(2026, 11, 23), DAYTIER = ["normal", "normal", "normal", "hard", "hard", "easy", "easy"];   // day 1 was a Wednesday
+function dice(a) { return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function today() { const d = new Date(); return Math.max(1, Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - DAY0) / 864e5) + 1); }
+const tierOf = n => DAYTIER[(n - 1) % 7];
+function dailyPuzzle(n) {
+  const [a, b] = DAILY[(n - 1) % DAILY.length].split(".").map(x => parseInt(x, 36)), p = rollPuzzle(tierOf(n), dice(a));
+  p.id = "daily"; p.name = "Daily #" + n; p.sol = guess(p, false, dice(b)); return p;
+}
+/* n = the day this is about, last = the last day solved */
+function dailyState(n) {
+  const d = store.json("daily") || {}, keep = { streak: d.streak || 0, best: d.best || 0, last: d.last || 0 };
+  return d.n === n ? { tries: 0, stars: 0, won: false, peek: false, ...d, ...keep } : { n, tries: 0, stars: 0, won: false, peek: false, ...keep };
+}
+function streakNow() { const d = dailyState(today()); return d.last >= today() - 1 ? d.streak : 0; }
+function startDaily() { mode = "puzzles"; pview = "daily"; const n = today(), d = dailyState(n); beginScn(dailyPuzzle(n), { kind: "daily", n }); if (d.peek && !d.won) scn.peek = true; }
+function dailyTry() { scn.counted = false; const d = dailyState(scn.src.n); if (!d.won && !d.peek) { d.tries++; store.set("daily", d); } }
+function dailyPeek() { const d = dailyState(scn.src.n); if (!d.won) { d.peek = true; store.set("daily", d); } }
+function dailyWin(stars) {   // only the first solve of the day counts
+  const d = dailyState(scn.src.n); if (d.won) return; scn.counted = true;
+  d.won = true; d.stars = stars; d.streak = d.last === d.n - 1 ? d.streak + 1 : 1; d.last = d.n; d.best = Math.max(d.best, d.streak); store.set("daily", d);
+}
+const tryText = n => n + (n === 1 ? " try" : " tries"), dayText = n => n + (n === 1 ? " day" : " days");
+function dailyNote(d) { return d.won ? `Solved in ${tryText(d.tries)}` : d.peek ? "Plan shown, so today doesn't count" : d.tries ? tryText(d.tries) + " so far" : RAND[tierOf(d.n)].name + ". Same puzzle for everyone"; }
+function dailyCard() { const d = dailyState(today()); return `<div class="kinds">${btn("daily", "", `${kegIcon()}<span>Daily puzzle #${d.n}</span><small>${dailyNote(d)}</small>`)}</div>`; }
+function dailySheet(head, learn) {
+  const n = today(), d = dailyState(n), s = streakNow();
+  return [`${head}<div class="stack"><div class="between"><h3>Daily #${n}</h3>${d.won ? starText(d.stars) : `<span class="own">${RAND[tierOf(n)].name}</span>`}</div><p>${d.won ? `Solved in ${tryText(d.tries)}. A new puzzle arrives at midnight.` : d.peek ? "You've seen the plan, so today doesn't count. A new puzzle arrives at midnight." : "Everyone gets the same puzzle today. Each press of Go is one try, and your first solve is the one that counts."}</p></div>
+    <dl class="stats"><div><dt>Tries today</dt><dd>${d.tries}</dd></div><div><dt>Streak</dt><dd>${s}</dd></div><div><dt>Best streak</dt><dd>${d.best}</dd></div></dl>${d.won ? '<p id="bragnote" role="status"></p>' : ""}`,
+    (d.won ? btn("brag", n, "Share result", "primary") + btn("daily", "", "Play it again", "quiet") : btn("daily", "", d.tries ? "Keep trying" : "Play", "primary")) + learn];
+}
+function dailyDone() {
+  const n = scn.src.n, d = dailyState(n), s = d.streak;
+  return [`<div class="stack"><h2>Solved</h2><p>Daily #${n}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p><p id="bragnote" role="status"></p>`}`,
+    (d.won ? btn("brag", n, "Share result", "primary") : "") + `<div class="row">${btn("retry", "", "Replay", d.won ? "quiet" : "")}${btn("menu", "", "All puzzles", "quiet")}</div>`];
+}
+function dailyText(n) {
+  const d = dailyState(n); const url = window.top === window ? "\n" + HOME : "";   // no link when embedded, because game sites don't allow links out
+  return `Pike & Powder daily #${n}\n${"★".repeat(d.stars)}${"☆".repeat(3 - d.stars)} in ${tryText(d.tries)}${d.streak > 1 ? "\nStreak: " + dayText(d.streak) : ""}${url}`;
+}
+async function shareDaily(n) {
+  const text = dailyText(+n), say = t => { if ($("bragnote")) $("bragnote").textContent = t; };
+  if (navigator.share && window.matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); try { ok = document.execCommand("copy"); } catch (e2) {} t.remove();
+  }
+  say(ok ? "Copied. Paste it anywhere." : text); if (ok) sfx.buy();
 }
 
 const KLEVELS = [
@@ -1972,6 +2067,7 @@ function draw() {
   } else { if (scn && scn.wall) drawBand(scn.wall); if (planned()) drawPlanUnder(); for (const u of units.slice().sort((a, b) => a.y - b.y)) { ctx.globalAlpha = u.hp <= 0 ? Math.max(0, 1 - u.fade / 0.35) : tac && u.side === "you" && u.done && state === "plan" ? 0.55 : u.side === "foe" && clouds.length && smoked(u) ? 0.45 : 1; facing(u); token(u.x, u.y, u.type, u.side, u); ctx.globalAlpha = 1; } if (planned() && state === "fight") drawPlanOver(); }
   if (tac) drawBoardTop();
   drawClouds();
+  if (waiting()) { const f = living("foe"), k = REDUCED.matches ? 1 : 1 + 0.12 * Math.sin(performance.now() / 160), c = { x: f.reduce((n, u) => n + u.x, 0) / f.length, y: f.reduce((n, u) => n + u.y, 0) / f.length }; ring(c, blast() * k, "#f6f2f8", 0.12); label("Tap here", c.x * W, (c.y - blast() / PASPECT) * H - 14, 18, "#f6f2f8"); }
   if (scn && state === "fight") label(scn.p.goal, W / 2, H - 14, 14, "#f6f2f8");
 
   ctx.lineCap = "round";
@@ -2038,6 +2134,7 @@ function resize() {
 }
 function step(dt) {
   if (planned() && scn.fast) dt *= 2;
+  if (waiting()) { fxTick(dt); return; }
   if (scn && state === "fight") { scn.acc += dt; while (scn && scn.acc >= TSTEP && state === "fight") { scn.acc -= TSTEP; now += TSTEP; tick(TSTEP); } }
   else { now += dt; if (state === "fight") tick(dt); else if (tac) tacTick(dt); }
   fxTick(dt);
@@ -2050,7 +2147,7 @@ function frame(ts) {
   if (dirty) { dirty = false; draw(); }     // idle screens cost nothing
 }
 
-loadPrefs(); paintLook(); sync();
+loadPrefs(); paintLook(); if (newcomer()) startLesson(0); else sync();
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
