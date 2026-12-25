@@ -22,4 +22,4 @@ The entire game lives in [`index.html`](index.html) with zero external dependenc
 
 ## Version
 
-`v1.4.2` — see the changelog at the top of [`index.html`](index.html).
+`v1.5.0` — see the changelog at the top of [`index.html`](index.html).

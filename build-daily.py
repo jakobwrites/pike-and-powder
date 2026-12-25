@@ -1,31 +1,69 @@
-"""Rebuilds the DAILY list in index.html after a change to units, combat rules or the random puzzle maker.
-Usage: python build-daily.py index.html [days]     needs: pip install playwright && playwright install chromium
-Prints the list. Paste it over the text inside DAILY = "...". A full year (364 days) takes about 20 minutes.
-Rebuilding changes every day's puzzle, including days already played, so release it at a day change."""
+"""Rebuild the DAILY list in index.html.
+
+The layout seed is the date, MMDDYYYY. 24 December 2026 is 12242026.
+The second number is a plan that beat that date. If none is found, the plan is left off.
+
+Usage: python build-daily.py index.html [days]
+Needs playwright, and the page served or opened as a file URL. This script opens the file itself.
+A full year is one layout per day, then a plan search. It does not try a different layout seed.
+"""
 import sys, pathlib
 from playwright.sync_api import sync_playwright
 
-JS='''([d0,d1])=>{ store.set("tut","1"); const out=[];
- const tierNeed={easy:[60,6,20],normal:[90,3,10],hard:[130,2,6]};
- for(let d=d0;d<d1;d++){ const tier=tierOf(d+1); let found=null;
-  for(let k=0;k<4000&&!found;k++){ const seed=1+d*4000+k, p=rollPuzzle(tier,dice(seed));
-   let bare=false; for(let i=0;i<32;i++) if(trial(p,guess(p,true,dice(9e6+i*7+seed*13))).won){bare=true;break;} if(bare) continue;
-   const [n,lo,hi]=tierNeed[tier], wins=[]; 
-   for(let i=1;i<=n;i++){ const g=guess(p,false,dice(i)),r=trial(p,g); if(r.won) wins.push([r.lost,i,g]); if(wins.length>hi)break; if(i==40&&!wins.length)break;}
-   if(wins.length<lo||wins.length>hi) continue; wins.sort((a,b)=>a[0]-b[0]);
-   for(const [l,i,g] of wins){ let ok=0; for(const e of [1e-6,-1e-6,1e-5,-1e-5,1e-4,-1e-4,3e-4,-3e-4]){ const h={shells:g.shells,you:g.you.map((u,j)=>({...u,x:u.x+e*(j%2?1:-1),y:u.y+e}))}; if(trial(p,h).won) ok++; else break;} if(ok==8){found=[seed,i,l,wins.length,k];break;} }
-  } out.push(found);} return out; }'''
+JS = r'''([d0, d1, tries]) => {
+  store.set("tut", "1");
+  const dateSeed = n => {
+    const dt = new Date(DAY0 + (n - 1) * 864e5);
+    return (dt.getUTCMonth() + 1) * 1e6 + dt.getUTCDate() * 1e4 + dt.getUTCFullYear();
+  };
+  const out = [];
+  for (let d = d0; d < d1; d++) {
+    const day = d + 1, seed = dateSeed(day), p = rollPuzzle(tierOf(day), dice(seed));
+    let found = 0;
+    for (let i = 1; i <= tries && !found; i++) {
+      const g = guess(p, false, dice(i)), r = trial(p, g);
+      if (!r.won) continue;
+      let ok = 0;
+      for (const e of [1e-6, -1e-6, 1e-5, -1e-5, 1e-4, -1e-4, 3e-4, -3e-4]) {
+        const h = { shells: g.shells, you: g.you.map((u, j) => ({ ...u, x: u.x + e * (j % 2 ? 1 : -1), y: u.y + e })) };
+        if (trial(p, h).won) ok++; else break;
+      }
+      if (ok === 8) found = i;
+    }
+    out.push([seed, found]);
+  }
+  return out;
+}'''
 
 def b36(n):
     out = ""
-    while n: n, r = divmod(n, 36); out = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + out
+    while n:
+        n, r = divmod(n, 36)
+        out = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + out
     return out or "0"
 
-page_url, days = pathlib.Path(sys.argv[1]).resolve().as_uri(), int(sys.argv[2]) if len(sys.argv) > 2 else 364
-with sync_playwright() as pw:
-    page = pw.chromium.launch().new_page(); page.goto(page_url); page.set_default_timeout(0); out = []
-    for d in range(days):
-        x = page.evaluate(JS, [d, d + 1])[0]
-        if not x: sys.exit(f"No puzzle found for day {d + 1}")
-        out.append(b36(x[0]) + "." + b36(x[1])); print(f"{d + 1}/{days}", file=sys.stderr)
-print(" ".join(out))
+def main():
+    page_url = sys.argv[1] if sys.argv[1].startswith("http") else pathlib.Path(sys.argv[1]).resolve().as_uri()
+    days = int(sys.argv[2]) if len(sys.argv) > 2 else 364
+    tries = int(sys.argv[3]) if len(sys.argv) > 3 else 600
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path="/usr/bin/chromium-browser", headless=True)
+        page = browser.new_page()
+        page.goto(page_url, wait_until="load")
+        page.set_default_timeout(0)
+        check = page.evaluate("""() => {
+          const dt = new Date(DAY0 + 864e5);
+          return (dt.getUTCMonth() + 1) * 1e6 + dt.getUTCDate() * 1e4 + dt.getUTCFullYear();
+        }""")
+        if check != 12242026:
+            sys.exit(f"date seed check failed: day 2 is {check}, expected 12242026")
+        out = []
+        for d in range(days):
+            seed, plan = page.evaluate(JS, [d, d + 1, tries])[0]
+            out.append(b36(seed) + ("." + b36(plan) if plan else "."))
+            print(f"{d + 1}/{days} {seed} plan {plan or 'none'}", file=sys.stderr)
+        browser.close()
+    print(" ".join(out))
+
+if __name__ == "__main__":
+    main()

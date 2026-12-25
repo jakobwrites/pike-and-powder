@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.4.2
+  Pike & Powder  v1.5.0
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.5.0  2026-12-23  Move-and-Hold: tap anywhere on the field to set a Hold post outside camp. Smart Hold fallback releases
+                     held units once only enemy archers remain and no blasts are pending. Date-seeded daily puzzles (MMDDYYYY).
   1.4.2  2026-12-23  Take the king tutorial: a short playable lesson teaching moves, dashed move-then-attacks, hills, shells
                      and enemy reply arrows.
   1.4.1  2026-12-23  Fixed: daily results always share the game's link, and replaying a solved daily no longer mixes that try's
@@ -38,7 +40,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.4.2">
+<meta name="version" content="1.5.0">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -226,7 +228,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.4.2";
+const VERSION = "1.5.0";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -360,6 +362,11 @@ function unplaced(type) { return roster.filter(r => !r.place && (!type || r.type
 function nextType() { return unplaced(selected).length ? selected : YOURS.find(t => unplaced(t).length) || selected; }
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 function clampCamp(p) { return { x: clamp(p.x, 0.06, 0.94), y: clamp(p.y, CAMP + 0.03, 0.95) }; }
+function clampPost(p) {
+  let x = clamp(p.x, 0.06, 0.94), y = clamp(p.y, 0.06, 0.95);
+  if (scn && scn.wall && Math.abs(y - scn.wall.y) < BAND + 0.02) y = clamp(scn.wall.y + (y < scn.wall.y ? -1 : 1) * (BAND + 0.022), 0.06, 0.95);
+  return { x, y };
+}
 /* How far the blast shrinks in crowded waves. Set once per wave, never affected by the unit-size setting. */
 function blastFit(n) { return n <= 8 ? 1 : Math.max(0.6, Math.sqrt(8 / n)); }
 function blast() { return radius() * fightFit; }
@@ -489,7 +496,13 @@ function spawn(type, x, y, side, mult) {
     atk: 0.15, stun: 0, flash: 0, lunge: 0, fade: 0, chasing: false, paid: false, mult, wait: type === "brute" || type === "captain" ? 1.5 : type === "shot" ? 0.35 : 0 };
 }
 function fieldArmies() {
-  units = placed().map(r => Object.assign(spawn(r.type, r.place.x, r.place.y, "you", r.mult || 1), { rosterId: r.id, stance: r.stance || "auto" }));
+  units = placed().map(r => {
+    const post = r.stance === "hold" && r.post ? r.post : null;
+    return Object.assign(spawn(r.type, r.place.x, r.place.y, "you", r.mult || 1), {
+      rosterId: r.id, stance: r.stance || "auto",
+      homeX: post ? post.x : r.place.x, homeY: post ? post.y : r.place.y, march: !!post,
+    });
+  });
   for (const s of foeSpots()) units.push(spawn(s.type, s.x, s.y, "foe", 1));
   fightFit = blastFit(units.length);
 }
@@ -504,8 +517,14 @@ function startFight() {
 }
 function sumHp(side) { return living(side).reduce((n, u) => n + u.hp, 0); }
 function nearest(u, list) { let b = null, bd = 1e9; for (const o of list) { const d = dist(u, o); if (d < bd) { bd = d; b = o; } } return b; }
+/* Release held units once only enemy archers remain and no planned blasts are still pending. */
+function holdDone(list) { return list.length && list.every(ranged) && (!planned() || (scn.shells.every(x => x.fired) && scn.kegs.every(k => !k.lit))); }
 function pickTarget(u, list) {
-  if (u.stance === "hold") { const near = list.filter(o => dist(o, { x: u.homeX, y: u.homeY }) < Math.max(0.2, u.range)); return near.length ? nearest(u, near) : null; }
+  if (u.stance === "hold") {
+    const near = list.filter(o => dist(o, { x: u.homeX, y: u.homeY }) < Math.max(0.2, u.range));
+    if (near.length) return nearest(u, near);
+    return holdDone(list) ? nearest(u, list) : null;
+  }
   if (u.stance === "charge") { let b = null, bs = 1e9; for (const o of list) { const s = dist(u, o) - (o.type === "shot" ? 0.3 : 0); if (s < bs) { bs = s; b = o; } } return b; }
   if (u.type === "hound" || u.type === "rider" || u.chasing) return nearest(u, list);
   let b = null, bs = 1e9;
@@ -609,7 +628,17 @@ function tick(dt) {
     if (u.wait > 0) { u.wait -= dt; if (u.wait > 0) continue; }
     const list = u.side === "you" ? foe : you, bog = terrainAt(u.x, u.y) < 0 ? BOG_PACE : 1;
     const walk = (to, speed, stop) => { if (scn && scn.wall) { const via = route(u, to); if (!via) return; if (via !== to) { to = via; stop = 0; } } u.face = Math.atan2((to.y - u.y) * aspect(), to.x - u.x); stepToward(u, to, Math.min(speed * bog * dt, Math.max(0, dist(u, to) - stop))); };
-    if (u.rally) { u.rally.t -= dt; if (u.rally.t > 0 && dist(u, u.rally) > 0.06) { walk(u.rally, u.speed * 1.4, 0); continue; } u.rally = null; u.homeX = u.x; u.homeY = u.y; }
+    if (u.rally) { u.march = false; u.rally.t -= dt; if (u.rally.t > 0 && dist(u, u.rally) > 0.06) { walk(u.rally, u.speed * 1.4, 0); continue; } u.rally = null; u.homeX = u.x; u.homeY = u.y; }
+    if (u.march) {
+      const post = { x: u.homeX, y: u.homeY };
+      if (holdDone(list) || dist(u, post) <= 0.025) u.march = false;
+      else {
+        const block = !ranged(u) && list.length ? nearest(u, list) : null;
+        if (block && dist(u, block) <= rangeOf(u)) { u.face = Math.atan2((block.y - u.y) * aspect(), block.x - u.x); if (u.atk <= 0) attack(u, block, mine); continue; }
+        if (scn && scn.wall && scn.wall.kind === "river" && Math.sign(u.y - scn.wall.y) !== Math.sign(post.y - scn.wall.y) && !scn.wall.gaps.some(g => g.open)) { u.march = false; u.homeX = u.x; u.homeY = u.y; }
+        else { walk(post, u.speed, 0); continue; }
+      }
+    }
     const t = list.length ? pickTarget(u, list) : null;
     if (!t) { if (u.stance === "hold" && dist(u, { x: u.homeX, y: u.homeY }) > 0.01) walk({ x: u.homeX, y: u.homeY }, u.speed, 0); continue; }
     const d = dist(u, t), rng = rangeOf(u);
@@ -769,7 +798,7 @@ function guideSheet() {
     <h3>Position</h3><div class="rules">${g("cavalry", "Flank", "Hits from behind do 35% more, or 50% for cavalry and hounds.")}${g("brute", "Brute", "Ignores a pike's cover and shoves its target back.")}</div>
     <h3>Shells</h3><div class="rules">${g("shot", "Powder", "Damage, stun and knockback.")}${g("bow", "Smoke", "4 seconds. Cuts enemy archers' range by 60%.")}${g("captain", "Rally", "Pulls nearby troops to your tap, 40% faster for 2.5 seconds.")}</div>
     <h3>Puzzles</h3><p>Any blast sets off a powder keg, and kegs set off each other. A keg hurts both sides. Your own shells only hurt enemies.</p><p>Units cross a river only at a bridge. A blast drops the bridge, with everyone on it. A gate stays shut until a blast opens it.</p><p>The same plan always plays out the same way.</p>
-    <h3>Stances</h3><p>Tap a placed unit to set it. Hold stays at its post. Charge hunts archers first.</p>`, btn("guide", "", "Back", "primary")];
+    <h3>Stances</h3><p>Tap a placed unit to set it. Hold guards its post—tap anywhere on the field to make it march there and hold. Held units advance once only enemy archers remain and no blasts are pending. Charge hunts archers first.</p>`, btn("guide", "", "Back", "primary")];
 }
 function deadSheet() {
   return [`<div class="stack"><h2>Line broken at level ${level}</h2><p>${newBest ? "New best on " + diff().name + "." : "Best on " + diff().name + (best(runDiff) > 1 ? ": level " + best(runDiff) + "." : ": none yet. Beat level 1 to set one.")}</p></div>
@@ -792,13 +821,14 @@ function sync() {
     const on = nextType(), left = unplaced().length, pick = placed().find(r => r.id === chosen);
     if (pick) {
       const st = pick.stance || "auto";
-      panel.innerHTML = `<p class="role"><b>${TYPES[pick.type].name}</b> ${STANCE[st][1]}</p>${seg("stance", Object.keys(STANCE).map(k => [k, STANCE[k][0]]), st)}
-        <div class="row push">${btn("pickup", "", "Pick up")}${btn("unchoose", "", "Done", "primary")}</div>`;
+      const desc = st === "hold" ? (pick.post ? "Marches to its post, then holds. Tap to move it." : "Stays at its post. Tap the field to set where it holds.") : STANCE[st][1];
+      panel.innerHTML = `<p class="role wrap"><b>${TYPES[pick.type].name}</b> ${desc}</p>${seg("stance", Object.keys(STANCE).map(k => [k, STANCE[k][0]]), st)}
+        <div class="row push">${btn("pickup", "", "Pick up")}${st === "hold" && pick.post ? btn("clearpost", "", "Hold here") : ""}${btn("unchoose", "", "Done", "primary")}</div>`;
     } else if (planned()) planSetupPanel();
     else panel.innerHTML = `<p class="role">${lesson() ? coach() : scn && !placed().length ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : left ? `<b>${TYPES[on].name}</b> ${TYPES[on].role}` : scn ? `<b>${scn.p.goal}.</b> ${scn.p.brief}` : "Drag to move a unit, tap it to give it orders"}</p>
       <div class="chips">${YOURS.map(t => { const n = unplaced(t).length; return btn("pick", t, `${glyph(t)}<span>${TYPES[t].name}</span><span class="count">${n || ""}</span>`, n && on === t ? "on" : "", !n, `aria-label="${TYPES[t].name}, ${n} to place"`); }).join("")}</div>
       <div class="row push">${lesson() ? btn("menu", "", "Skip") : left ? btn("auto", "", "Auto-deploy") : btn("clear", "", "Clear")}${btn("fight", "", "Fight", "primary", !placed().length)}</div>`;
-    panel.querySelector(".role").classList.toggle("wrap", !!scn && !pick);
+    if (!pick) panel.querySelector(".role").classList.toggle("wrap", !!scn);
     if (!paused) saveRun();
   } else if (state === "fight" && planned()) {
     if (!$("clock")) panel.innerHTML = `<div class="force"><b id="n-you"></b><div class="bar flip"><i id="hp-you" style="background:var(--you)"></i></div><div class="bar"><i id="hp-foe" style="background:var(--them)"></i></div><b id="n-foe"></b></div>
@@ -839,8 +869,9 @@ const ACT = {
   menu() { tac = null; kr = null; scn = null; ed = null; maker = null; chosen = 0; gold = 0; units = []; clearFx(); go("menu"); },
   mode(m) { mode = m; addNote = ""; store.set("mode", m); sync(); },
   skill(k) { skill = k; store.set("skill", k); sync(); }, endturn: endTurn, puzzle(i) { startPuzzle(+i); }, retry: retryPuzzle, guide() { guideOpen = !guideOpen; sync(); },
-  ammo(k) { ammo = k; paintAmmo(); syncFight(); }, stance(k) { const r = roster.find(r => r.id === chosen); if (r) r.stance = k; sync(); },
-  pickup() { const r = roster.find(r => r.id === chosen); if (r) r.place = null; chosen = 0; sync(); }, unchoose() { chosen = 0; sync(); },
+  ammo(k) { ammo = k; paintAmmo(); syncFight(); }, stance(k) { const r = roster.find(r => r.id === chosen); if (r) { r.stance = k; if (k !== "hold") r.post = null; } sync(); },
+  clearpost() { const r = roster.find(r => r.id === chosen); if (r) r.post = null; sync(); },
+  pickup() { const r = roster.find(r => r.id === chosen); if (r) { r.place = null; r.post = null; } chosen = 0; sync(); }, unchoose() { chosen = 0; sync(); },
   kview(k) { kview = k; store.set("kview", k); sync(); }, pview(k) { pview = k; store.set("pview", k); sync(); }, randid(k) { randId = k; store.set("randid", k); sync(); },
   klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { kingLesson() ? startKingLesson() : startKingLevel(kr.fixed, kr.src); }, ron() { randomPuzzle(false); }, rnew() { randomPuzzle(true); }, solve: showSolution,
   ekind(k) { openEditor(blankLevel(k)); keepDraft(); }, edraft() { const d = store.json("draft"); if (goodLevel(d)) openEditor(d); }, cedit(id) { const d = myLevels().find(x => x.id === id); if (d) openEditor(d); }, cplay(id) { const d = myLevels().find(x => x.id === id); if (d) playLevel(d, "custom"); },
@@ -856,7 +887,7 @@ const ACT = {
   kingnew: newKing, kingon: resumeKing, kstart: startKing, kup: buyKing, enlist, kset() { muster(); go("kset"); }, undo: undoTurn, shell() { tac.arm = !tac.arm; tac.sel = 0; sync(); },
   new: freshRun, continue: resumeRun, fight: startFight, auto: autoDeploy, recruit, merge, up: buyUp,
   diff(id) { difficulty = id; store.set("diff", id); sync(); },
-  clear() { chosen = 0; if (scn) { scn.shells = []; scn.shell = 0; } for (const r of roster) r.place = null; sync(); },
+  clear() { chosen = 0; if (scn) { scn.shells = []; scn.shell = 0; } for (const r of roster) { r.place = null; r.post = null; } sync(); },
   pick(t) { selected = t; sync(); },
   qty(q) { buyQty = q; sync(); },
   setline() { go("setup"); },
@@ -1431,7 +1462,7 @@ function randomPuzzle(fresh) {
   go("making"); const id = randId; makePuzzle(id, p => { store.set("rpuz", { id, p }); beginScn(p, { kind: "random", id }); });
 }
 function showSolution() {
-  const s = scn.p.sol; if (!s) return; scn.peek = true; if (scn.src.kind === "daily") dailyPeek(); s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; }); scn.shells = s.shells.map(x => ({ ...x, id: uid(), fired: false })); scn.shell = chosen = 0; scn.msg = scn.src.kind === "daily" ? "This plan works, but it won't count for today." : scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
+  const s = scn.p.sol; if (!s) return; scn.peek = true; if (scn.src.kind === "daily") dailyPeek(); s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; r.post = null; }); scn.shells = s.shells.map(x => ({ ...x, id: uid(), fired: false })); scn.shell = chosen = 0; scn.msg = scn.src.kind === "daily" ? "This plan works, but it won't count for today." : scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
 }
 /* ── Plan and watch ── */
 const KEG = { r: 0.18, dmg: 45, fuse: 0.3 }, PLAN_MAX = 12;
@@ -1584,18 +1615,27 @@ function kingCoach(u, p, z) {
   return `<b>Turn ${tac.turn}.</b> Take the enemy king and keep yours. You can Undo anytime.`;
 }
 
-/* ───────── Daily puzzle: one a day, the same for everyone ─────────
-   Each entry is "layout.plan": the seed of a random puzzle and of a plan proven to beat it, 364 days in a row, then it starts over.
-   Changing rollPuzzle, guess, rollFoes, layoutFoes, RAND, unit stats or the fight rules changes these puzzles: rebuild the list if you do. */
-const DAILY = "7.q 336.o 66b.1i 99o.1a ccl.3 ffr.g ij8.b llv.1i op4.n rst.1m uvj.23 xyg.10 111w.3 144v.6 177s.14 1ab4.1g 1ddy.g 1ghp.8 1jk7.2l 1mna.5 1pqc.x 1sth.e 1vwi.1i 1z00.7 2230.6 255t.l 2891.6 2bde.j 2efo.6 2hia.2c 2kli.f 2np0.35 2qrz.n 2tuy.5 2wxz.1 3013.m 334e.1q 3678.1c 39ar.3c 3cdg.1s 3fgi.6 3ijl.9 3lmq.1i 3oqc.u 3rsx.d 3uwf.13 3xz5.s 4136.6 445n.6 478i.4 4abm.11 4dfm.1z 4ghy.1j 4jle.12 4mo4.12 4pra.2 4sua.o 4vxj.3 4z0i.1s 523m.a 556t.27 58am.1j 5bd5.6 5eg5.26 5hj7.f 5kma.a 5nps.29 5qsp.l 5tvt.a 5wzo.19 601t.x 635a.u 668a.o 69b5.2q 6cec.q 6fhg.1 6ikl.12 6lnx.15 6oqt.6 6ru3.12 6ux1.1v 6y07.2s 713b.t 7469.6 779h.11 7acj.13 7dfr.1g 7gip.12 7jm6.s 7mox.e 7ps5.v 7svf.22 7vya.w 7z1m.10 824l.2i 857q.2y 88ap.1e 8bej.s 8egy.6 8hkq.2i 8knc.q 8nqe.o 8qtf.2l 8twh.10 8wzr.k 902r.1i 9360.1j 9694.1i 99cj.1s 9cf9.k 9fj4.m 9iln.9 9loi.o 9orl.y 9rvc.v 9uxt.n 9y1h.y a14h.h a47s.19 a7ap.m aade.21 adh1.26 agjq.1g ajmt.2s amq8.11 apt2.1 asw5.y avza.1q az2f.9 b25d.2y b59d.23 b8dc.8 bber.o bei2.m bhky.6 bko1.l bnrh.i bque.11 btxx.8 bx0r.h c044.27 c36q.y c6a6.1d c9cz.f ccg8.13 cfj9.e cimc.l clpj.g cosr.f crvp.1h cuyw.f cy1x.1n d16s.1 d486.c d7c9.m daee.5 ddhg.1v dgkl.10 djns.m dmqr.14 dpu8.r dsx3.10 dw07.1h dz3g.2c e269.f e59g.3h e8ct.7 ebfs.9 eeis.u ehlx.6 ekoz.21 ens1.11 eqv6.h ety9.1 ex1s.2 f04j.m f37p.5 f6b0.y f9fk.u fchq.h ffk1.c finm.n flqj.d fotj.4 frwi.4 fuzl.12 fy2u.1 g15t.14 g49a.1 g7c9.x gaf6.21 gdi9.w gglf.2e gjoh.f gmsw.a gpvh.1h gsxu.a gw1f.g gz48.3 h278.d h5ap.l h8dy.t hbgm.1h hejl.1n hhmz.2h hkq3.9 hnt1.2a hqw8.2f htzb.t hx3b.w i05i.a i396.1o i6bn.g i9et.35 ichw.2a ifky.q iioh.2 ilra.1d ioui.1o iry2.1h iv0r.3h iy3o.2r j16t.c j49w.1 j7cz.1w jag6.14 jdjc.12 jgme.2u jjpq.12 jmsh.o jpwe.5 jsyq.1j jw2e.2i jz5j.p k282.1 k5bu.22 k8eb.o kbid.10 kekk.1 khnx.j kkqt.2f knu8.10 kqwx.c ku06.c kx3c.1 l06l.1b l39i.2i l6ch.1g l9fp.24 lcjk.4 lfly.7 lip0.m lls9.21 lovk.5 lryc.m lv1i.12 ly4v.26 m17s.7 m4b7.m m7dw.5 magy.1g mdk4.c mgn8.37 mjr2.u mmtp.f mpx1.k mszp.7 mw2p.3 mz66.29 n290.l n5c7.25 n8fc.1 nbik.9 nem8.10 nhoq.9 nkrq.1g nnuy.f nqy2.24 nu24.5 nx45.5 o07i.20 o3a9.1i o6dl.6 o9hk.11 ocjl.8 ofn7.x oipy.2 olsy.1x oow1.j orzg.o ov2u.n oy5j.6 p18p.c p4bm.m p7f0.a pai9.28 pdkz.7 pgo8.n pjrg.2q pmuf.x ppxr.c pt0j.4 pw3t.1s pz89.z q2a2.11 q5d6.l q8gh.o qbk9.m qem9.b qhpq.10 qksj.q qnvo.z qqyv.y qu28.m qx61.z r086.1d r3br.v r6e9.b r9hl.2f rckw.2a rfo1.6 rira.g rltu.7 roy1.o rs0l.15 rv3o.18 ry6d.2q s1a4.1 s4d2.6 s7fp.q sait.21 sdlt.14 sgox.q sjs1.2p smvc.1h spz7.j st1i.14 sw4m.11 sz7q.1z t2au.t t5dt.o t8h0.8 tbk1.5 tenm.w thqi.s tktj.1f tnwm.7 tqzz.m tu2p.d tx66.1c u095.s u3c1.y u6fp.1q u9j3.x ucma.1 ufop.c uisd.2 uluq.1o uoyh.27 us12.4 uv47.1f uy7q.c v1ak.a v4de.a".split(" ");
+/* Daily puzzle. The layout seed is the date, MMDDYYYY. 24 December 2026 is 12242026.
+   Each entry is "date.plan". The plan is a plan that beat that date. A trailing dot means none was found.
+   The list does not repeat. After the last entry the puzzle still uses the date, with no saved plan.
+   Rebuild the list if rollPuzzle, guess, rollFoes, layoutFoes, RAND, unit stats, or the fight rules change. */
+const DAILY = "7a6ai. 7ae0a. 7alq2. 7atfu.n 7b15m.g 7b8ve.5 7bgl6.3 7boay.6h 7bw0q. lovv.1 lwln.r m4bf. mc17.9 mjqz.25 mrgr.52 mz6j. n6wb.l nem3. nmbv. nu1n.8 o1rf.9 o9h7.2p oh6z.2 oowr.7 owmj.41 p4cb. pc23.1 pjrv.2 prhn.m pz7f. q6x7. qemz.6 qmcr. qu2j.4t r1sb.2 r9i3.4v rh7v. roxn.6 rwnf.8 s4d7. 174hn.1 17c7f.c 17jx7.d 17rmz. 17zcr.5 1872j.2 18esb. 18mi3.m 18u7v.6 191xn.3 199nf.g2 19hd7.20 19p2z. 19wsr.24 1a4ij.o 1ac8b.20 1ajy3.y 1arnv.6h 1azdn.1f 1b73f.a6 1bet7.8y 1bmiz.3i 1bu8r.1 1c1yj.s 1c9ob.5n 1che3.h 1cp3v.1 1cwtn. 1sk3f.1d 1srt7.4 1sziz.5 1t78r.5 1teyj.1g 1tmob. 1tue3.s 1u23v.6 1u9tn.2 1uhjf.4v 1up97.4 1uwyz.w 1v4or. 1vcej. 1vk4b.o 1vru3.6 1vzjv.m 1w79n.f 1wezf. 1wmp7. 1wuez. 1x24r.1 1x9uj.17 1xhkb.2 1xpa3. 1xwzv.14 1y4pn.26 1ycff.11 1yk57.1 1yruz.y 1yzkr.2 2dzp7.dz 2e7ez. 2ef4r.ch 2emuj. 2eukb.4f 2f2a3.4 2f9zv.v 2fhpn. 2fpff.6 2fx57. 2g4uz.f 2gckr.1 2gkaj.9 2gs0b. 2gzq3.3h 2h7fv.6 2hf5n.7 2hmvf.a 2hul7.2 2i2az.3 2ia0r. 2ihqj.l 2ipgb.o 2ix63.2f 2j4vv.x 2jcln.1 2jkbf.9 2js17. 2jzqz. 2k7gr. 2zfaz. 2zn0r.j 2zuqj.1p 302gb.1 30a63.5d 30hvv.6 30pln.z 30xbf. 31517.1 31cqz.a 31kgr.3 31s6j.9 31zwb.bj 327m3. 32fbv.2f 32n1n.2f 32urf.1 332h7.4 33a6z.6 33hwr.6 33pmj.1i 33xcb.27 34523.5g 34crv.9 34khn.o 34s7f.22 34zx7.o 357mz.4n 35fcr.2 35n2j.3 35usb.1 3kuwr.2 3l2mj.3 3lacb.28 3li23.1 3lprv.b 3lxhn. 3m57f.6 3mcx7.1 3mkmz.2e 3mscr.6 3n02j.de 3n7sb. 3nfi3.y 3nn7v.1 3nuxn.9 3o2nf. 3oad7. 3oi2z.5 3opsr.2 3oxij.1w 3p58b.3j 3pcy3.3 3pknv.n 3psdn.1 3q03f.a 3q7t7.6o 3qfiz.11 3qn8r.1 3quyj.2z 3r2ob.h 46aij.3 46i8b.9 46py3. 46xnv. 475dn.8 47d3f.1 47kt7. 47siz.g 4808r.o 487yj. 48fob.z 48ne3.3 48v3v.9 492tn.4 49ajf.6 49i97.5 49pyz.78 49xor. 4a5ej.1 4ad4b.1 4aku3.9 4asjv. 4b09n.1e 4b7zf.d 4bfp7.n 4bnez.1 4bv4r.7 4c2uj.dz 4cakb. 4cia3.9 4cpzv.8 4rq4b. 4rxu3.1 4s5jv.1 4sd9n.u 4skzf.e 4ssp7.4 4t0ez.2n 4t84r. 4tfuj.5 4tnkb.t 4tva3.9 4u2zv.46 4uapn. 4uiff. 4uq57. 4uxuz.4 4v5kr.1 4vdaj.5 4vl0b.1i 4vsq3.7x 4w0fv.7y 4w85n. 4wfvf.1u 4wnl7.6 4wvaz.o 4x30r. 4xaqj.2y 4xigb.6 4xq63.m 4xxvv.1 4y5ln.l 5d5q3.q 5ddfv.7f 5dl5n.g 5dsvf.7 5e0l7.l 5e8az. 5eg0r.2 5enqj.1o 5evgb. 5f363.1i 5favv.20 5filn. 5fqbf.3 5fy17.8 5g5qz.3n 5gdgr.h 5gl6j. 5gswb.n 5h0m3.3 5h8bv.9 5hg1n.f 5hnrf.9 5hvh7.8d 5i36z.6 5iawr.2f 5iimj.5v 5iqcb.5 5iy23.1 5j5rv.n 5jdhn.16 5ylbv.6 5yt1n. 5z0rf.a4 5z8h7.5 5zg6z.1 5znwr.2 5zvmj.5r 603cb.2 60b23.7 60irv.g 60qhn.1 60y7f.97 615x7.6 61dmz.45 61lcr.2e 61t2j.2n 620sb.4 628i3.1 62g7v.m 62nxn.2 62vnf.3n 633d7.fj 63b2z. 63isr. 63qij.2 63y8b.17 645y3.z 64dnv.2 64ldn. 64t3f.7t 650t7. 6k0xn.25 6k8nf.1 6kgd7.2k 6ko2z.c 6kvsr. 6l3ij.o 6lb8b. 6liy3.2 6lqnv.6 6lydn.3k 6m63f.m 6mdt7.gf 6mliz.4x 6mt8r.7y 6n0yj.2 6n8ob.2 6nge3.f 6no3v.1 6nvtn. 6o3jf.3 6ob97.17 6oiyz.14 6oqor.40 6oyej.1z 6p64b.9 6pdu3.5 6pljv. 6pt9n.c0 6q0zf.1 6q8p7.6 75gjf.2 75o97. 75vyz.6 763or. 76bej. 76j4b.m 76qu3. 76yjv.1 7769n.11 77dzf.5 77lp7.p 77tez. 7814r.6 788uj.6a 78gkb.39 78oa3. 78vzv.5 793pn. 79bff.18 79j57.5 79quz.2".split(" ");
 const HOME = "https://jakobwrites.github.io/pike-and-powder/";   // where shared results send people, also from the app
 const DAY0 = Date.UTC(2026, 11, 23), DAYTIER = ["normal", "normal", "normal", "hard", "hard", "easy", "easy"];   // day 1 was a Wednesday
 function dice(a) { return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function today() { const d = new Date(); return Math.max(1, Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - DAY0) / 864e5) + 1); }
 const tierOf = n => DAYTIER[(n - 1) % 7];
+function dateSeed(n) {
+  const dt = new Date(DAY0 + (n - 1) * 864e5);
+  return (dt.getUTCMonth() + 1) * 1e6 + dt.getUTCDate() * 1e4 + dt.getUTCFullYear();
+}
 function dailyPuzzle(n) {
-  const [a, b] = DAILY[(n - 1) % DAILY.length].split(".").map(x => parseInt(x, 36)), p = rollPuzzle(tierOf(n), dice(a));
-  p.id = "daily"; p.name = "Daily #" + n; p.sol = guess(p, false, dice(b)); return p;
+  const a = dateSeed(n), row = DAILY[n - 1], bits = row ? row.split(".") : [];
+  const listed = bits[0] ? parseInt(bits[0], 36) : NaN, b = bits[1] ? parseInt(bits[1], 36) : NaN;
+  const p = rollPuzzle(tierOf(n), dice(a));
+  p.id = "daily"; p.name = "Daily #" + n;
+  if (listed === a && b) p.sol = guess(p, false, dice(b));
+  return p;
 }
 /* n = the day this is about, last = the last day solved */
 function dailyState(n) {
@@ -1892,8 +1932,15 @@ canvas.addEventListener("pointerdown", e => {
   if (planned() && shellDown(p, e.pointerId)) return;
   let hit = null, bd = 0.07;
   for (const r of placed()) { const d = dist(r.place, p); if (d < bd) { bd = d; hit = r; } }
+  let postHit = null, pbd = 0.06;
+  if (!hit) for (const r of placed()) if (r.stance === "hold" && r.post) { const d = dist(r.post, p); if (d < pbd) { pbd = d; postHit = r; } }
   if (hit) { drag = { unit: hit, id: e.pointerId, from: p, off: { x: hit.place.x - p.x, y: hit.place.y - p.y }, moved: false }; selected = hit.type; }
-  else if (chosen) { const r = roster.find(r => r.id === chosen), cp = clampCamp(p); chosen = 0; if (p.y >= CAMP && !placed().some(o => o !== r && dist(o.place, cp) < 0.06)) { r.place = cp; ground(cp); sfx.place(); } sync(); }
+  else if (postHit) { chosen = postHit.id; drag = { post: postHit, id: e.pointerId, from: p, off: { x: postHit.post.x - p.x, y: postHit.post.y - p.y }, moved: false }; sync(); }
+  else if (chosen) {
+    const r = roster.find(r => r.id === chosen);
+    if (r && r.stance === "hold") { r.post = clampPost(p); spawnSparks(r.post.x, r.post.y, youColor, 5, 0.12); ground(r.post); sfx.place(); sync(); }
+    else { const cp = clampCamp(p); chosen = 0; if (r && p.y >= CAMP && !placed().some(o => o !== r && dist(o.place, cp) < 0.06)) { r.place = cp; ground(cp); sfx.place(); } sync(); }
+  }
   else placeNewAt(p);
 });
 canvas.addEventListener("pointermove", e => {
@@ -1903,12 +1950,14 @@ canvas.addEventListener("pointermove", e => {
   if (drag.plan) { if (dist(drag.from, p) > 0.045) drag.moved = true; return; }
   if (dist(drag.from, p) > 0.025) drag.moved = true;
   if (drag.shell) { if (drag.moved) { const q = { x: p.x + drag.off.x, y: p.y + drag.off.y }, k = marks().find(k => dist(k, q) < 0.045) || q; drag.shell.x = clamp(k.x, 0.04, 0.96); drag.shell.y = clamp(k.y, 0.04, 0.96); } return; }
+  if (drag.post) { if (drag.moved) drag.post.post = clampPost({ x: p.x + drag.off.x, y: p.y + drag.off.y }); return; }
   if (drag.moved) drag.unit.place = clampCamp({ x: p.x + drag.off.x, y: p.y + drag.off.y });
 });
 function release(e, cancelled) {
   if (drag && drag.edit) { if (e.pointerId === drag.id) editUp(cancelled); if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
   if (drag && drag.plan) { if (e.pointerId === drag.id) planUp(cancelled ? null : pointer); if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
   if (drag && drag.shell) { if (e.pointerId === drag.id) { if (!drag.moved && drag.was) scn.shell = 0; drag = null; sync(); } if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
+  if (drag && drag.post) { if (e.pointerId === drag.id) { if (drag.moved) ground(drag.post.post); drag = null; sync(); } if (e.pointerType !== "mouse") pointer = null; dirty = true; return; }
   if (drag && e.pointerId === drag.id) { if (!drag.moved && !cancelled) chosen = chosen === drag.unit.id ? 0 : drag.unit.id; else if (drag.moved) ground(drag.unit.place); drag = null; sync(); }
   if (e.pointerType !== "mouse") pointer = null; dirty = true;
 }
@@ -2060,6 +2109,17 @@ function label(text, x, y, size, color) {
   ctx.font = `800 ${Math.round(size)}px system-ui, -apple-system, sans-serif`; ctx.textAlign = "center"; ctx.lineJoin = "round";
   ctx.strokeStyle = "rgba(16,13,21,.85)"; ctx.lineWidth = Math.max(3, size * 0.22); ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
 }
+function drawPost(from, to, active, guardR) {
+  if (active && guardR) ring(to, guardR, hexA(youColor, 0.35), 0, true);
+  arrow(from, to, hexA(youColor, active ? 0.85 : 0.45), true);
+  const k = Math.max(7, 9.5 * pxScale()), q = k * 0.42;
+  ctx.save(); ctx.translate(to.x * W, to.y * H);
+  ctx.fillStyle = "#1b1823"; ctx.beginPath(); ctx.arc(0, 0, k, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = active ? "#f6f2f8" : youColor; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = "#f6f2f8"; ctx.lineWidth = Math.max(1.5, k * 0.22); ctx.lineCap = "round"; ctx.beginPath();
+  ctx.moveTo(-q, -q * 0.6); ctx.lineTo(q, -q * 0.6); ctx.moveTo(-q, q * 0.6); ctx.lineTo(q, q * 0.6); ctx.stroke();
+  ctx.restore();
+}
 function ring(p, r, color, fill, dash) {
   ctx.beginPath(); ctx.ellipse(p.x * W, p.y * H, r * W, r * H / aspect(), 0, 0, 6.283);
   if (fill) { ctx.fillStyle = hexA(color, fill); ctx.fill(); }
@@ -2095,13 +2155,14 @@ function draw() {
     ctx.strokeStyle = hexA(youColor, 0.6); ctx.lineWidth = 2; ctx.setLineDash([3, 5]);
     for (const r of pl) { const p = coveredBy({ type: r.type, ...r.place }, { x: r.place.x, y: r.place.y - 0.3 }, pikes.map(q => ({ type: "pike", hp: 1, ...q.place }))); if (p) { ctx.beginPath(); ctx.moveTo(p.x * W, p.y * H); ctx.lineTo(r.place.x * W, r.place.y * H); ctx.stroke(); } }
     ctx.setLineDash([]);
+    for (const r of pl) if (r.stance === "hold" && r.post) drawPost(r.place, r.post, setup && r.id === chosen, Math.max(0.2, TYPES[r.type].range));
     for (const r of pl) { if (r.id === chosen) ring(r.place, 0.075, "#f6f2f8", 0.1); token(r.place.x, r.place.y, r.type, "you", { mult: r.mult || 1, stance: r.stance }); }
     if (setup && planned()) drawPlanOver();
     if (setup) {
       if (!pl.length && !(planned() && (scn.arm || scn.shell))) label("Tap here to place your line", W / 2, H * 0.83, 16, "#f6f2f8");
-      if (pointer && !drag && !(scn && (scn.arm || scn.shell)) && pointer.y >= CAMP && unplaced().length && !pl.some(r => dist(r.place, pointer) < 0.07)) { const g = clampCamp(pointer); ctx.globalAlpha = 0.45; token(g.x, g.y, nextType(), "you"); ctx.globalAlpha = 1; }
+      if (pointer && !drag && !chosen && !(scn && (scn.arm || scn.shell)) && pointer.y >= CAMP && unplaced().length && !pl.some(r => dist(r.place, pointer) < 0.07)) { const g = clampCamp(pointer); ctx.globalAlpha = 0.45; token(g.x, g.y, nextType(), "you"); ctx.globalAlpha = 1; }
     }
-  } else { if (scn && scn.wall) drawBand(scn.wall); if (planned()) drawPlanUnder(); for (const u of units.slice().sort((a, b) => a.y - b.y)) { ctx.globalAlpha = u.hp <= 0 ? Math.max(0, 1 - u.fade / 0.35) : tac && u.side === "you" && u.done && state === "plan" ? 0.55 : u.side === "foe" && clouds.length && smoked(u) ? 0.45 : 1; facing(u); token(u.x, u.y, u.type, u.side, u); ctx.globalAlpha = 1; } if (planned() && state === "fight") drawPlanOver(); }
+  } else { if (scn && scn.wall) drawBand(scn.wall); if (planned()) drawPlanUnder(); for (const u of units) if (u.hp > 0 && u.march) drawPost(u, { x: u.homeX, y: u.homeY }, false, 0); for (const u of units.slice().sort((a, b) => a.y - b.y)) { ctx.globalAlpha = u.hp <= 0 ? Math.max(0, 1 - u.fade / 0.35) : tac && u.side === "you" && u.done && state === "plan" ? 0.55 : u.side === "foe" && clouds.length && smoked(u) ? 0.45 : 1; facing(u); token(u.x, u.y, u.type, u.side, u); ctx.globalAlpha = 1; } if (planned() && state === "fight") drawPlanOver(); }
   if (tac) drawBoardTop();
   drawClouds();
   if (waiting()) { const f = living("foe"), k = REDUCED.matches ? 1 : 1 + 0.12 * Math.sin(performance.now() / 160), c = { x: f.reduce((n, u) => n + u.x, 0) / f.length, y: f.reduce((n, u) => n + u.y, 0) / f.length }; ring(c, blast() * k, "#f6f2f8", 0.12); label("Tap here", c.x * W, (c.y - blast() / PASPECT) * H - 14, 18, "#f6f2f8"); }
