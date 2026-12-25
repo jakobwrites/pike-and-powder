@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.5.0
+  Pike & Powder  v1.5.1
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.5.1  2026-12-25  Daily puzzles: switched to verified dateSeed + offset ("k.plan") list so all 364 days are guaranteed
+                     solvable with a saved plan, automatic on-device search past the list, and date titles (e.g. Fri 25 Dec 2026 Puzzle).
   1.5.0  2026-12-23  Move-and-Hold: tap anywhere on the field to set a Hold post outside camp. Smart Hold fallback releases
                      held units once only enemy archers remain and no blasts are pending. Date-seeded daily puzzles (MMDDYYYY).
   1.4.2  2026-12-23  Take the king tutorial: a short playable lesson teaching moves, dashed move-then-attacks, hills, shells
@@ -40,7 +42,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.5.0">
+<meta name="version" content="1.5.1">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -228,7 +230,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -718,7 +720,7 @@ function foesRow() {
 }
 function paintHead() {
   const run = state !== "menu";
-  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? "Random puzzle" : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
+  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? (maker && maker.day ? dailyName(maker.day) : "Random puzzle") : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
   $("gold").hidden = !run || !!scn || !!(kr && kr.fixed) || state === "edit" || state === "making"; $("side").classList.toggle("tall", state === "edit"); $("gold-n").textContent = (kr ? kr.gold : gold).toLocaleString();
   const s = $("sound"); s.innerHTML = soundOn ? ICON.on : ICON.off; s.setAttribute("aria-label", soundOn ? "Mute sound" : "Turn sound on");
   const p = $("pause"); p.innerHTML = state === "fight" ? ICON.pause : ICON.gear; p.setAttribute("aria-label", state === "fight" ? "Pause" : "Settings");
@@ -1615,27 +1617,52 @@ function kingCoach(u, p, z) {
   return `<b>Turn ${tac.turn}.</b> Take the enemy king and keep yours. You can Undo anytime.`;
 }
 
-/* Daily puzzle. The layout seed is the date, MMDDYYYY. 24 December 2026 is 12242026.
-   Each entry is "date.plan". The plan is a plan that beat that date. A trailing dot means none was found.
-   The list does not repeat. After the last entry the puzzle still uses the date, with no saved plan.
-   Rebuild the list if rollPuzzle, guess, rollFoes, layoutFoes, RAND, unit stats, or the fight rules change. */
-const DAILY = "7a6ai. 7ae0a. 7alq2. 7atfu.n 7b15m.g 7b8ve.5 7bgl6.3 7boay.6h 7bw0q. lovv.1 lwln.r m4bf. mc17.9 mjqz.25 mrgr.52 mz6j. n6wb.l nem3. nmbv. nu1n.8 o1rf.9 o9h7.2p oh6z.2 oowr.7 owmj.41 p4cb. pc23.1 pjrv.2 prhn.m pz7f. q6x7. qemz.6 qmcr. qu2j.4t r1sb.2 r9i3.4v rh7v. roxn.6 rwnf.8 s4d7. 174hn.1 17c7f.c 17jx7.d 17rmz. 17zcr.5 1872j.2 18esb. 18mi3.m 18u7v.6 191xn.3 199nf.g2 19hd7.20 19p2z. 19wsr.24 1a4ij.o 1ac8b.20 1ajy3.y 1arnv.6h 1azdn.1f 1b73f.a6 1bet7.8y 1bmiz.3i 1bu8r.1 1c1yj.s 1c9ob.5n 1che3.h 1cp3v.1 1cwtn. 1sk3f.1d 1srt7.4 1sziz.5 1t78r.5 1teyj.1g 1tmob. 1tue3.s 1u23v.6 1u9tn.2 1uhjf.4v 1up97.4 1uwyz.w 1v4or. 1vcej. 1vk4b.o 1vru3.6 1vzjv.m 1w79n.f 1wezf. 1wmp7. 1wuez. 1x24r.1 1x9uj.17 1xhkb.2 1xpa3. 1xwzv.14 1y4pn.26 1ycff.11 1yk57.1 1yruz.y 1yzkr.2 2dzp7.dz 2e7ez. 2ef4r.ch 2emuj. 2eukb.4f 2f2a3.4 2f9zv.v 2fhpn. 2fpff.6 2fx57. 2g4uz.f 2gckr.1 2gkaj.9 2gs0b. 2gzq3.3h 2h7fv.6 2hf5n.7 2hmvf.a 2hul7.2 2i2az.3 2ia0r. 2ihqj.l 2ipgb.o 2ix63.2f 2j4vv.x 2jcln.1 2jkbf.9 2js17. 2jzqz. 2k7gr. 2zfaz. 2zn0r.j 2zuqj.1p 302gb.1 30a63.5d 30hvv.6 30pln.z 30xbf. 31517.1 31cqz.a 31kgr.3 31s6j.9 31zwb.bj 327m3. 32fbv.2f 32n1n.2f 32urf.1 332h7.4 33a6z.6 33hwr.6 33pmj.1i 33xcb.27 34523.5g 34crv.9 34khn.o 34s7f.22 34zx7.o 357mz.4n 35fcr.2 35n2j.3 35usb.1 3kuwr.2 3l2mj.3 3lacb.28 3li23.1 3lprv.b 3lxhn. 3m57f.6 3mcx7.1 3mkmz.2e 3mscr.6 3n02j.de 3n7sb. 3nfi3.y 3nn7v.1 3nuxn.9 3o2nf. 3oad7. 3oi2z.5 3opsr.2 3oxij.1w 3p58b.3j 3pcy3.3 3pknv.n 3psdn.1 3q03f.a 3q7t7.6o 3qfiz.11 3qn8r.1 3quyj.2z 3r2ob.h 46aij.3 46i8b.9 46py3. 46xnv. 475dn.8 47d3f.1 47kt7. 47siz.g 4808r.o 487yj. 48fob.z 48ne3.3 48v3v.9 492tn.4 49ajf.6 49i97.5 49pyz.78 49xor. 4a5ej.1 4ad4b.1 4aku3.9 4asjv. 4b09n.1e 4b7zf.d 4bfp7.n 4bnez.1 4bv4r.7 4c2uj.dz 4cakb. 4cia3.9 4cpzv.8 4rq4b. 4rxu3.1 4s5jv.1 4sd9n.u 4skzf.e 4ssp7.4 4t0ez.2n 4t84r. 4tfuj.5 4tnkb.t 4tva3.9 4u2zv.46 4uapn. 4uiff. 4uq57. 4uxuz.4 4v5kr.1 4vdaj.5 4vl0b.1i 4vsq3.7x 4w0fv.7y 4w85n. 4wfvf.1u 4wnl7.6 4wvaz.o 4x30r. 4xaqj.2y 4xigb.6 4xq63.m 4xxvv.1 4y5ln.l 5d5q3.q 5ddfv.7f 5dl5n.g 5dsvf.7 5e0l7.l 5e8az. 5eg0r.2 5enqj.1o 5evgb. 5f363.1i 5favv.20 5filn. 5fqbf.3 5fy17.8 5g5qz.3n 5gdgr.h 5gl6j. 5gswb.n 5h0m3.3 5h8bv.9 5hg1n.f 5hnrf.9 5hvh7.8d 5i36z.6 5iawr.2f 5iimj.5v 5iqcb.5 5iy23.1 5j5rv.n 5jdhn.16 5ylbv.6 5yt1n. 5z0rf.a4 5z8h7.5 5zg6z.1 5znwr.2 5zvmj.5r 603cb.2 60b23.7 60irv.g 60qhn.1 60y7f.97 615x7.6 61dmz.45 61lcr.2e 61t2j.2n 620sb.4 628i3.1 62g7v.m 62nxn.2 62vnf.3n 633d7.fj 63b2z. 63isr. 63qij.2 63y8b.17 645y3.z 64dnv.2 64ldn. 64t3f.7t 650t7. 6k0xn.25 6k8nf.1 6kgd7.2k 6ko2z.c 6kvsr. 6l3ij.o 6lb8b. 6liy3.2 6lqnv.6 6lydn.3k 6m63f.m 6mdt7.gf 6mliz.4x 6mt8r.7y 6n0yj.2 6n8ob.2 6nge3.f 6no3v.1 6nvtn. 6o3jf.3 6ob97.17 6oiyz.14 6oqor.40 6oyej.1z 6p64b.9 6pdu3.5 6pljv. 6pt9n.c0 6q0zf.1 6q8p7.6 75gjf.2 75o97. 75vyz.6 763or. 76bej. 76j4b.m 76qu3. 76yjv.1 7769n.11 77dzf.5 77lp7.p 77tez. 7814r.6 788uj.6a 78gkb.39 78oa3. 78vzv.5 793pn. 79bff.18 79j57.5 79quz.2".split(" ");
+/* Daily puzzle. Each entry is "k.plan" (base-36): k is the smallest offset from dateSeed(day) (MMDDYYYY)
+   that yields a verified solvable puzzle, and plan is a winning plan seed. Past the end of the list,
+   makeDaily() searches deterministically on-device from dateSeed(day) + k and caches the result for the day.
+   Rebuild or extend with: node build-daily.mjs index.html [days] [startDay] */
+const DAILY = "g.19 5.1i 3.d 3.25 e.c 0.7 p.y b.4 2.7 r.2c 17.31 a.2q 0.f 9.g 1.1v 1.a 0.1m f.r 6.11 h.5 4.5 b.5 8.w 2.6 g.m 4.37 4.m 3.m 6.1 u.z 8.1o q.l 8.5 9.3 d.1h 1.10 3.26 e.o 0.8 4.10 d.m l.6 0.k 4.1e 2.5 2.12 6.m 2.c 6.1l 2.1h 3.1i f.l 8.2f 1.3i 1.g h.5 7.i 1.5 8.z c.3i g.t 9.1 x.q 0.11 9.2 0.1g 7.10 5.20 n.d 0.4 c.25 6.2b g.1g c.t 0.s 3.7 7.m c.9 2.u 5.m 4.3e n.12 1.g c.y 4.1c 5.1i 7.1 3.2l 5.2u 5.e k.q 0.2 6.1q i.10 2.n 0.11 4.b j.u 9.g q.1i 2.z 5.1s c.2k 7.l 5.1 7.m 1n.b 0.6 e.2l 8.3 c.3 9.g 3.1q g.1 8.o 9.g c.n d.1m 3.e i.7 0.l 0.o 0.2f 0.3h j.m 7.5 h.q 2.u 1.h 4.14 z.6 n.k b.19 h.14 f.6 4.27 1.1q j.22 7.19 1j.3 a.25 1.m 6.2 a.2q 2.n i.14 2.h 0.1g 8.26 p.1 7.y 8.8 y.14 2.1 0.1 4.w 4.m a.10 5.l 0.e q.6 8.21 8.6 a.q 3.1u c.25 5.16 g.d h.8 2.12 2.7 w.2l 2.9 g.7 0.1e l.1 8.e 4.t b.k 7.2a c.a k.e c.6 c.6 c.1g i.4 5.1w d.1i 7.w 5.4 5.6 9.n 7.2v 1.25 4.a 9.9 f.w q.1o e.9 l.n l.12 0.b 5.1h 0.4 h.1c 3.m c.2s 14.z b.4 9.a 0.9 13.1w 3.4 3.25 h.1 5.b 6.12 1.v b.5 e.11 0.8 g.12 d.s 2.1o 7.w 7.19 1.1 s.c a.n m.1 t.b 0.1s 7.2d 7.b f.1m f.d a.s t.l i.h y.1g r.4 15.28 u.q d.5 4.4 4.6 9.1x k.1g e.2q 0.m 3.l 1.4 0.11 6.18 2.2 z.37 0.l i.e 4.8 1.10 d.a g.w m.1y b.4 6.v t.b 7.1 3.d s.a 7.25 0.3 6.p 2.n 8.y 4.1n i.7 j.2f l.y o.4 1.b 0.2c 0.1o x.1p q.3 2.1p 1a.o 3.1 i.25 9.1m 1.6 f.s 2.1z o.n 1.y 4.5 1.1b 8.m c.1s 0.4 a.c n.2 d.1g 8.10 a.1v 3.z 14.n 1.y 6.9 0.z 0.1z 7.25 v.3 d.j l.z 1.6 b.m 18.25 10.1b 0.o k.1v 4.5 z.j d.1d g.j 9.22 4.f 2.l h.e 6.6 0.f b.1g 7.l e.p 1.2q 8.7 8.9 4.1 3.n b.20 6.e 1.35 l.b 7.w k.1c 4.1g 8.5 n.24 a.1 1.1c 5.1j m.o 0.1k h.26 9.1b 1.o 2.q 9.a h.1 4.3 b.1h 8.m 7.12 e.2 1p.i".split(" ");
 const HOME = "https://jakobwrites.github.io/pike-and-powder/";   // where shared results send people, also from the app
 const DAY0 = Date.UTC(2026, 11, 23), DAYTIER = ["normal", "normal", "normal", "hard", "hard", "easy", "easy"];   // day 1 was a Wednesday
 function dice(a) { return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function today() { const d = new Date(); return Math.max(1, Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - DAY0) / 864e5) + 1); }
 const tierOf = n => DAYTIER[(n - 1) % 7];
+const WDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function dailyName(n) {
+  const dt = new Date(DAY0 + (n - 1) * 864e5);
+  return `${WDAYS[dt.getUTCDay()]} ${String(dt.getUTCDate()).padStart(2, "0")} ${MONS[dt.getUTCMonth()]} ${dt.getUTCFullYear()} Puzzle`;
+}
 function dateSeed(n) {
   const dt = new Date(DAY0 + (n - 1) * 864e5);
   return (dt.getUTCMonth() + 1) * 1e6 + dt.getUTCDate() * 1e4 + dt.getUTCFullYear();
 }
 function dailyPuzzle(n) {
-  const a = dateSeed(n), row = DAILY[n - 1], bits = row ? row.split(".") : [];
-  const listed = bits[0] ? parseInt(bits[0], 36) : NaN, b = bits[1] ? parseInt(bits[1], 36) : NaN;
-  const p = rollPuzzle(tierOf(n), dice(a));
-  p.id = "daily"; p.name = "Daily #" + n;
-  if (listed === a && b) p.sol = guess(p, false, dice(b));
-  return p;
+  const row = DAILY[n - 1]; if (!row) return null;
+  const [k, b] = row.split(".").map(x => parseInt(x, 36)), p = rollPuzzle(tierOf(n), dice(dateSeed(n) + k));
+  p.id = "daily"; p.name = dailyName(n); if (b) p.sol = guess(p, false, dice(b)); return p;
+}
+/* Deterministic fallback past the precomputed DAILY list: finds the first verified dateSeed(n) + k on-device and caches it for the day. */
+function makeDaily(n, done) {
+  const tier = tierOf(n), base = dateSeed(n), [tries, lo, hi] = { easy: [60, 6, 20], normal: [90, 3, 10], hard: [130, 2, 6] }[tier];
+  const job = maker = { day: n, k: 0, p: null, stage: 0, i: 0, wins: 0, sol: null };
+  const slice = () => {
+    if (maker !== job) return;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 22) {
+      if (!job.p) { job.seed = base + job.k++; job.p = rollPuzzle(tier, dice(job.seed)); job.stage = job.i = job.wins = 0; job.sol = null; }
+      if (job.stage === 0) { if (trial(job.p, guess(job.p, true, dice(9e6 + job.i * 7 + job.seed * 13))).won) { job.p = null; continue; } if (++job.i >= 32) { job.stage = 1; job.i = 0; } continue; }
+      const i = ++job.i, g = guess(job.p, false, dice(i)), r = trial(job.p, g);
+      if (r.won) { job.wins++; if (!job.sol || r.lost < job.sol.lost) job.sol = { ...g, lost: r.lost }; }
+      if (job.wins > hi || (i === 40 && !job.wins)) { job.p = null; continue; }
+      if (i >= tries) {
+        if (job.wins >= lo) { maker = null; job.p.id = "daily"; job.p.name = dailyName(n); job.p.sol = job.sol; return done(job.p); }
+        job.p = null;
+      }
+    }
+    const el = $("making"); if (el) el.textContent = `Tested ${job.k} ${job.k === 1 ? "layout" : "layouts"} so far.`;
+    setTimeout(slice, 0);
+  };
+  setTimeout(slice, 30);
 }
 /* n = the day this is about, last = the last day solved */
 function dailyState(n) {
@@ -1643,7 +1670,13 @@ function dailyState(n) {
   return d.n === n ? { tries: 0, stars: 0, won: false, peek: false, ...d, ...keep } : { n, tries: 0, stars: 0, won: false, peek: false, ...keep };
 }
 function streakNow() { const d = dailyState(today()); return d.last >= today() - 1 ? d.streak : 0; }
-function startDaily() { mode = "puzzles"; pview = "daily"; const n = today(), d = dailyState(n); beginScn(dailyPuzzle(n), { kind: "daily", n }); if (d.peek && !d.won) scn.peek = true; }
+function startDaily() {
+  mode = "puzzles"; pview = "daily"; const n = today(), d = dailyState(n), launch = p => { beginScn(p, { kind: "daily", n }); if (d.peek && !d.won) scn.peek = true; };
+  const p = dailyPuzzle(n); if (p) return launch(p);
+  const sv = store.json("dpuz"); if (sv && sv.n === n && goodPuzzle(sv.p)) return launch(sv.p);
+  tac = null; kr = null; scn = null; units = []; clearFx(); go("making");
+  makeDaily(n, p => { store.set("dpuz", { n, p }); launch(p); });
+}
 function dailyTry() { scn.counted = false; const d = dailyState(scn.src.n); if (!d.won && !d.peek) { d.tries++; store.set("daily", d); } }
 function dailyPeek() { const d = dailyState(scn.src.n); if (!d.won) { d.peek = true; store.set("daily", d); } }
 function dailyWin(stars) {   // only the first solve of the day counts
@@ -1652,21 +1685,21 @@ function dailyWin(stars) {   // only the first solve of the day counts
 }
 const tryText = n => n + (n === 1 ? " try" : " tries"), dayText = n => n + (n === 1 ? " day" : " days");
 function dailyNote(d) { return d.won ? `Solved in ${tryText(d.tries)}` : d.peek ? "Plan shown, so today doesn't count" : d.tries ? tryText(d.tries) + " so far" : RAND[tierOf(d.n)].name + ". Same puzzle for everyone"; }
-function dailyCard() { const d = dailyState(today()); return `<div class="kinds">${btn("daily", "", `${kegIcon()}<span>Daily puzzle #${d.n}</span><small>${dailyNote(d)}</small>`)}</div>`; }
+function dailyCard() { const d = dailyState(today()); return `<div class="kinds">${btn("daily", "", `${kegIcon()}<span>${dailyName(d.n)}</span><small>${dailyNote(d)}</small>`)}</div>`; }
 function dailySheet(head, learn) {
   const n = today(), d = dailyState(n), s = streakNow();
-  return [`${head}<div class="stack"><div class="between"><h3>Daily #${n}</h3>${d.won ? starText(d.stars) : `<span class="own">${RAND[tierOf(n)].name}</span>`}</div><p>${d.won ? `Solved in ${tryText(d.tries)}. A new puzzle arrives at midnight.` : d.peek ? "You've seen the plan, so today doesn't count. A new puzzle arrives at midnight." : "Everyone gets the same puzzle today. Each press of Go is one try, and your first solve is the one that counts."}</p></div>
+  return [`${head}<div class="stack"><div class="between"><h3>${dailyName(n)}</h3>${d.won ? starText(d.stars) : `<span class="own">${RAND[tierOf(n)].name}</span>`}</div><p>${d.won ? `Solved in ${tryText(d.tries)}. A new puzzle arrives at midnight.` : d.peek ? "You've seen the plan, so today doesn't count. A new puzzle arrives at midnight." : "Everyone gets the same puzzle today. Each press of Go is one try, and your first solve is the one that counts."}</p></div>
     <dl class="stats"><div><dt>Tries today</dt><dd>${d.tries}</dd></div><div><dt>Streak</dt><dd>${s}</dd></div><div><dt>Best streak</dt><dd>${d.best}</dd></div></dl>${d.won ? '<p id="bragnote" role="status"></p>' : ""}`,
     (d.won ? btn("brag", n, "Share result", "primary") + btn("daily", "", "Play it again", "quiet") : btn("daily", "", d.tries ? "Keep trying" : "Play", "primary")) + learn];
 }
 function dailyDone() {
   const n = scn.src.n, d = dailyState(n), s = d.streak;
-  return [`<div class="stack"><h2>Solved</h2><p>Daily #${n}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p><p id="bragnote" role="status"></p>`}`,
+  return [`<div class="stack"><h2>Solved</h2><p>${dailyName(n)}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p><p id="bragnote" role="status"></p>`}`,
     (d.won ? btn("brag", n, "Share result", "primary") : "") + `<div class="row">${btn("retry", "", "Replay", d.won ? "quiet" : "")}${btn("menu", "", "All puzzles", "quiet")}</div>`];
 }
 function dailyText(n) {
   const d = dailyState(n); const url = window.top === window ? "\n" + HOME : "";   // no link when embedded, because game sites don't allow links out
-  return `Pike & Powder daily #${n}\n${"★".repeat(d.stars)}${"☆".repeat(3 - d.stars)} in ${tryText(d.tries)}${d.streak > 1 ? "\nStreak: " + dayText(d.streak) : ""}${url}`;
+  return `Pike & Powder — ${dailyName(n)}\n${"★".repeat(d.stars)}${"☆".repeat(3 - d.stars)} in ${tryText(d.tries)}${d.streak > 1 ? "\nStreak: " + dayText(d.streak) : ""}${url}`;
 }
 async function shareDaily(n) {
   const text = dailyText(+n), say = t => { if ($("bragnote")) $("bragnote").textContent = t; };
