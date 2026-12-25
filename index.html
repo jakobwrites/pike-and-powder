@@ -1,10 +1,13 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.5.1
+  Pike & Powder  v1.6.0
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.6.0  2026-12-25  Daily scorecard image: sharing today's result renders a spoiler-free 1000×1000 PNG scorecard with
+                     today's terrain contours, stars, stats, try-by-try battle log, and surviving squad. Native image
+                     sharing on iOS, Android web, and the offline Android APK.
   1.5.1  2026-12-25  Daily puzzles: switched to verified dateSeed + offset ("k.plan") list so all 364 days are guaranteed
                      solvable with a saved plan, automatic on-device search past the list, and date titles (e.g. Fri 25 Dec 2026 Puzzle).
   1.5.0  2026-12-23  Move-and-Hold: tap anywhere on the field to set a Hold post outside camp. Smart Hold fallback releases
@@ -42,7 +45,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.5.1">
+<meta name="version" content="1.6.0">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -209,6 +212,7 @@
     #scrim { display: none; }
     #sheet { top: 0; bottom: auto; max-height: 100%; border-radius: 20px; }
   }
+  .card { width: 100%; border-radius: 16px; border: 1px solid #2c2738; display: block; background: var(--bg); }
   button.hint { box-shadow: 0 0 0 2px var(--you); }
   @media (prefers-reduced-motion: reduce) { #sheet { animation: none; } button, #scrim { transition: none; } }
 </style>
@@ -230,7 +234,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.5.1";
+const VERSION = "1.6.0";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -811,8 +815,8 @@ let sheetKey = "";
 function sync() {
   dirty = true; paintHead();
   const f = document.activeElement, keep = f && f.dataset && f.dataset.act ? `[data-act="${f.dataset.act}"][data-arg="${f.dataset.arg || ""}"]` : null;
-  const s = sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
-  const key = s ? (sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
+  const s = bragDay ? bragSheet() : sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
+  const key = s ? (bragDay ? "brag" : sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
   if (s) {
     if (key !== sheetKey) { sheet.hidden = true; void sheet.offsetWidth; }   // restart the entry animation only for a new sheet
     sheet.innerHTML = `<div class="body">${s[0]}</div><div class="foot">${s[1]}</div>`; sheet.querySelector(".body").scrollTop = top;
@@ -864,7 +868,7 @@ function syncFight() {
   if (cool.lastElementChild.textContent !== txt) cool.lastElementChild.textContent = txt;
 }
 const ACT = {
-  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, klesson() { startKingLesson(); }, brag: shareDaily,
+  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, klesson() { startKingLesson(); }, brag: openBrag, unbrag() { bragDay = 0; bragUrl = ""; bragNote = ""; sync(); }, bragimg: shareDailyImage, bragsave: saveDailyImage, bragtxt: copyDailyText,
   sound() { soundOn = !soundOn; store.set("sound", soundOn ? "on" : "off"); if (soundOn) sfx.place(); paintHead(); },
   pause() { if (!paused) { paused = true; pointer = null; drag = null; sync(); } },
   resume() { paused = false; sync(); },
@@ -908,6 +912,7 @@ sheet.addEventListener("input", e => {
 panel.addEventListener("input", e => { if (e.target.id === "lname") { ed.d.name = e.target.value.slice(0, 28); paintHead(); keepDraft(); return; } if (e.target.id === "sr") shellTime(+e.target.value); });
 document.addEventListener("keydown", e => {
   if (e.target.id === "addcode" && e.key === "Enter") return addLevel();
+  if (bragDay) { if (e.key === "Escape") ACT.unbrag(); return; }
   if (sharing) { if (e.key === "Escape") ACT.unshare(); return; }
   if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.key !== "Escape") return;
   if (guideOpen) { if (e.key === "Escape") ACT.guide(); return; }
@@ -1490,10 +1495,11 @@ function planTick(dt) {
 function endWatch() {   // a failed plan goes straight back to the drawing board, with trails
   const foes = living("foe").length, you = living("you").length; scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t;
   if (won) return endPuzzle();
+  if (scn.src.kind === "daily") dailyLog(scn.t, foes, scn.p.foe.length);
   scn.fails++;
   scn.msg = scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works" + (scn.src.kind === "daily" && !dailyState(scn.src.n).won ? ", but then today won't count." : "."); banner = ""; retryPuzzle();
 }
-function stopWatch() { if (!endAt) { scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
+function stopWatch() { if (!endAt) { if (scn.src.kind === "daily") dailyLog(scn.t, living("foe").length, scn.p.foe.length); scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
 function marks() { return [...scn.kegs, ...(scn.wall ? scn.wall.gaps.map(g => ({ x: g.x, y: scn.wall.y })) : [])]; }
 function placeShell(p) {
   const near = marks().find(k => dist(k, p) < 0.06), was = scn.shells[scn.shells.length - 1], x = { id: uid(), x: clamp(near ? near.x : p.x, 0.04, 0.96), y: clamp(near ? near.y : p.y, 0.04, 0.96), t: was ? Math.min(PLAN_MAX, was.t + 1) : 3, fired: false };
@@ -1679,9 +1685,20 @@ function startDaily() {
 }
 function dailyTry() { scn.counted = false; const d = dailyState(scn.src.n); if (!d.won && !d.peek) { d.tries++; store.set("daily", d); } }
 function dailyPeek() { const d = dailyState(scn.src.n); if (!d.won) { d.peek = true; store.set("daily", d); } }
+function dailyLog(t, left, total) {
+  const d = dailyState(scn.src.n); if (d.won || d.peek) return;
+  const log = Array.isArray(d.log) ? d.log.slice(-39) : [];
+  log.push({ t: +t.toFixed(1), left, total, won: false });
+  d.log = log; store.set("daily", d);
+}
 function dailyWin(stars) {   // only the first solve of the day counts
   const d = dailyState(scn.src.n); if (d.won) return; scn.counted = true;
-  d.won = true; d.stars = stars; d.streak = d.last === d.n - 1 ? d.streak + 1 : 1; d.last = d.n; d.best = Math.max(d.best, d.streak); store.set("daily", d);
+  const t = +scn.t.toFixed(1), total = scn.p.foe.length, aliveIds = new Set(living("you").map(u => u.rosterId));
+  const log = Array.isArray(d.log) ? d.log.slice(-39) : [];
+  log.push({ t, left: 0, total, won: true });
+  d.won = true; d.stars = stars; d.time = t; d.foes = total; d.log = log;
+  d.squad = roster.filter(r => r.place).map(r => [r.type, aliveIds.has(r.id) ? 1 : 0]);
+  d.streak = d.last === d.n - 1 ? d.streak + 1 : 1; d.last = d.n; d.best = Math.max(d.best, d.streak); store.set("daily", d);
 }
 const tryText = n => n + (n === 1 ? " try" : " tries"), dayText = n => n + (n === 1 ? " day" : " days");
 function dailyNote(d) { return d.won ? `Solved in ${tryText(d.tries)}` : d.peek ? "Plan shown, so today doesn't count" : d.tries ? tryText(d.tries) + " so far" : RAND[tierOf(d.n)].name + ". Same puzzle for everyone"; }
@@ -1689,25 +1706,195 @@ function dailyCard() { const d = dailyState(today()); return `<div class="kinds"
 function dailySheet(head, learn) {
   const n = today(), d = dailyState(n), s = streakNow();
   return [`${head}<div class="stack"><div class="between"><h3>${dailyName(n)}</h3>${d.won ? starText(d.stars) : `<span class="own">${RAND[tierOf(n)].name}</span>`}</div><p>${d.won ? `Solved in ${tryText(d.tries)}. A new puzzle arrives at midnight.` : d.peek ? "You've seen the plan, so today doesn't count. A new puzzle arrives at midnight." : "Everyone gets the same puzzle today. Each press of Go is one try, and your first solve is the one that counts."}</p></div>
-    <dl class="stats"><div><dt>Tries today</dt><dd>${d.tries}</dd></div><div><dt>Streak</dt><dd>${s}</dd></div><div><dt>Best streak</dt><dd>${d.best}</dd></div></dl>${d.won ? '<p id="bragnote" role="status"></p>' : ""}`,
+    <dl class="stats"><div><dt>Tries today</dt><dd>${d.tries}</dd></div><div><dt>Streak</dt><dd>${s}</dd></div><div><dt>Best streak</dt><dd>${d.best}</dd></div></dl>`,
     (d.won ? btn("brag", n, "Share result", "primary") + btn("daily", "", "Play it again", "quiet") : btn("daily", "", d.tries ? "Keep trying" : "Play", "primary")) + learn];
 }
 function dailyDone() {
   const n = scn.src.n, d = dailyState(n), s = d.streak;
-  return [`<div class="stack"><h2>Solved</h2><p>${dailyName(n)}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p><p id="bragnote" role="status"></p>`}`,
+  return [`<div class="stack"><h2>Solved</h2><p>${dailyName(n)}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p>`}`,
     (d.won ? btn("brag", n, "Share result", "primary") : "") + `<div class="row">${btn("retry", "", "Replay", d.won ? "quiet" : "")}${btn("menu", "", "All puzzles", "quiet")}</div>`];
 }
 function dailyText(n) {
   const d = dailyState(n); const url = window.top === window ? "\n" + HOME : "";   // no link when embedded, because game sites don't allow links out
   return `Pike & Powder — ${dailyName(n)}\n${"★".repeat(d.stars)}${"☆".repeat(3 - d.stars)} in ${tryText(d.tries)}${d.streak > 1 ? "\nStreak: " + dayText(d.streak) : ""}${url}`;
 }
-async function shareDaily(n) {
-  const text = dailyText(+n), say = t => { if ($("bragnote")) $("bragnote").textContent = t; };
-  if (navigator.share && window.matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === "AbortError") return; } }
-  let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+let bragDay = 0, bragUrl = "", bragNote = "";
+function dailyIso(n) { const dt = new Date(DAY0 + (n - 1) * 864e5); return dt.toISOString().slice(0, 10); }
+/* Spoiler-free 1000×1000 scorecard PNG: today's terrain contours, stars, stats, battle log, and surviving squad. */
+function dailyCardCanvas(n) {
+  const S = 1000, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), d = dailyState(n), tier = RAND[tierOf(n)].name;
+  const p = dailyPuzzle(n) || (store.json("dpuz")?.n === n ? store.json("dpuz").p : null);
+  const bg = oled ? "#000000" : "#16141d", cardBg = oled ? "rgba(18,15,26,.86)" : "rgba(33,30,43,.86)", border = "#2c2738";
+  const font = (w, sz) => `${w} ${sz}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  g.fillStyle = bg; g.fillRect(0, 0, S, S);
+  const g1 = g.createRadialGradient(160, 120, 0, 160, 120, 620); g1.addColorStop(0, hexA(youColor, 0.09)); g1.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = g1; g.fillRect(0, 0, S, S);
+  const g2 = g.createRadialGradient(840, 880, 0, 840, 880, 620); g2.addColorStop(0, hexA(themColor, 0.08)); g2.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = g2; g.fillRect(0, 0, S, S);
+
+  if (p) {   // subtle contour lines & river/wall silhouette from today's puzzle — zero spoilers
+    g.save(); g.beginPath(); g.roundRect(22, 22, S - 44, S - 44, 34); g.clip();
+    let q = ((p.seed * 131) % 2147483646) + 1; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd();
+    const waves = Array.from({ length: 6 }, (_, i) => { const a = rnd() * 6.283, f = 2.2 + i * 1.3; return [Math.cos(a) * f, Math.sin(a) * f, rnd() * 6.283, 1 / (1 + i * 0.6)]; });
+    const cell = 16, nx = Math.ceil(S / cell) + 1, ny = Math.ceil(S / cell) + 1, h = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let v = 0, x = i * cell / S, y = j * cell / S; for (const w of waves) v += Math.sin(w[0] * x + w[1] * y * PASPECT + w[2]) * w[3]; h[j * nx + i] = v; }
+    for (let k = 0; k < 13; k++) {
+      const lv = -2.4 + k * 0.4; g.beginPath();
+      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+        const a = h[j * nx + i] - lv, b = h[j * nx + i + 1] - lv, e = h[(j + 1) * nx + i] - lv, f = h[(j + 1) * nx + i + 1] - lv, pts = [];
+        if (a * b < 0) pts.push([i + a / (a - b), j]); if (b * f < 0) pts.push([i + 1, j + b / (b - f)]);
+        if (e * f < 0) pts.push([i + e / (e - f), j + 1]); if (a * e < 0) pts.push([i, j + a / (a - e)]);
+        for (let r = 0; r + 1 < pts.length; r += 2) { g.moveTo(pts[r][0] * cell, pts[r][1] * cell); g.lineTo(pts[r + 1][0] * cell, pts[r + 1][1] * cell); }
+      }
+      g.strokeStyle = `rgba(246,242,248,${k % 4 === 0 ? 0.14 : 0.07})`; g.lineWidth = 1.5; g.stroke();
+    }
+    if (p.wall) {
+      const wy = p.wall.y * S, wh = 22;
+      g.fillStyle = p.wall.kind === "river" ? "rgba(28,74,110,.26)" : "rgba(108,102,115,.2)";
+      g.fillRect(22, wy - wh, S - 44, wh * 2);
+      g.strokeStyle = p.wall.kind === "river" ? "rgba(150,205,240,.28)" : "rgba(160,154,170,.22)";
+      g.lineWidth = 1.5; g.beginPath(); g.moveTo(22, wy - wh); g.lineTo(S - 22, wy - wh); g.moveTo(22, wy + wh); g.lineTo(S - 22, wy + wh); g.stroke();
+    }
+    g.restore();
+  }
+  g.strokeStyle = border; g.lineWidth = 2; g.beginPath(); g.roundRect(22, 22, S - 44, S - 44, 34); g.stroke();
+
+  // Top bar: emblem + brand + tier pill
+  g.fillStyle = "#211e2b"; g.strokeStyle = "#373146"; g.lineWidth = 2; g.beginPath(); g.roundRect(64, 56, 52, 52, 14); g.fill(); g.stroke();
+  g.save(); g.translate(90, 82); g.scale(1.45, 1.45); g.translate(-12, -12); g.fillStyle = g.strokeStyle = youColor; g.lineWidth = 2.6; g.lineCap = g.lineJoin = "round";
+  if (PATHS.pike.f) g.fill(PATHS.pike.f); if (PATHS.pike.s) g.stroke(PATHS.pike.s); g.restore();
+  g.fillStyle = "#f6f2f8"; g.font = font(850, 29); g.textAlign = "left"; g.textBaseline = "middle"; g.fillText("PIKE & POWDER", 132, 83);
+  g.font = font(800, 21); const pillW = Math.max(122, g.measureText(tier.toUpperCase()).width + 44);
+  g.fillStyle = "#1b1824"; g.strokeStyle = hexA(themColor, 0.55); g.lineWidth = 2; g.beginPath(); g.roundRect(S - 64 - pillW, 60, pillW, 44, 22); g.fill(); g.stroke();
+  g.fillStyle = themColor; g.textAlign = "center"; g.fillText(tier.toUpperCase(), S - 64 - pillW / 2, 83);
+
+  // Title
+  g.fillStyle = "#f6f2f8"; g.font = font(850, 48); g.textAlign = "center"; g.fillText(dailyName(n), S / 2, 174);
+
+  // Stars
+  const drawStar = (cx, cy, r, lit) => {
+    g.save(); g.translate(cx, cy);
+    if (lit) { g.shadowColor = "rgba(242,197,106,.45)"; g.shadowBlur = 22; }
+    g.beginPath();
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.44 : r; i ? g.lineTo(Math.cos(a) * rad, Math.sin(a) * rad) : g.moveTo(Math.cos(a) * rad, Math.sin(a) * rad); }
+    g.closePath(); g.fillStyle = lit ? "#f2c56a" : "#2f293d"; g.fill(); g.restore();
+  };
+  for (let i = 0; i < 3; i++) drawStar(S / 2 + (i - 1) * 106, 260, 40, i < d.stars);
+
+  // 3-column stats strip
+  g.fillStyle = cardBg; g.strokeStyle = border; g.lineWidth = 2; g.beginPath(); g.roundRect(64, 330, S - 128, 114, 22); g.fill(); g.stroke();
+  const cols = [["TRIES", String(d.tries)], ["TIME", d.time ? d.time.toFixed(1) + "s" : "—"], ["STREAK", dayText(d.streak || 1)]];
+  cols.forEach(([k, v], i) => {
+    const x = 64 + (S - 128) * (i + 0.5) / 3;
+    if (i) { g.strokeStyle = border; g.lineWidth = 1.5; g.beginPath(); g.moveTo(64 + (S - 128) * i / 3, 354); g.lineTo(64 + (S - 128) * i / 3, 420); g.stroke(); }
+    g.fillStyle = "#b0a8bd"; g.font = font(700, 18); g.textAlign = "center"; g.fillText(k, x, 364);
+    g.fillStyle = i === 0 ? youColor : "#f6f2f8"; g.font = font(850, 36); g.fillText(v, x, 408);
+  });
+
+  // Battle log (Wordle-style try rows)
+  const log = Array.isArray(d.log) && d.log.length ? d.log : null;
+  g.fillStyle = "#b0a8bd"; g.font = font(750, 18); g.textAlign = "left"; g.fillText("BATTLE LOG", 68, 486);
+  const foeCount = d.foes || (p ? p.foe.length : 0);
+  if (foeCount) { g.textAlign = "right"; g.fillText(foeCount + " enemies", S - 68, 486); }
+  if (log) {
+    const trimmed = log.length > 5 ? log.length - 4 : 0, rows = trimmed ? log.slice(-4) : log;
+    let y = 524;
+    if (trimmed) {
+      g.fillStyle = "#8f86a0"; g.font = font(650, 20); g.textAlign = "left"; g.fillText(`+${trimmed} earlier ${trimmed === 1 ? "try" : "tries"}`, 68, y); y += 38;
+    }
+    const step = rows.length <= 3 ? 48 : 42;
+    rows.forEach((e, idx) => {
+      const num = trimmed + idx + 1, pct = e.won ? 1 : clamp((e.total - e.left) / Math.max(1, e.total), 0.08, 0.96);
+      g.fillStyle = e.won ? "#f6f2f8" : "#b0a8bd"; g.font = font(750, 21); g.textAlign = "left"; g.fillText("Try " + num, 68, y);
+      const bx = 164, bw = 532, bh = 18;
+      g.fillStyle = "#1d1a26"; g.beginPath(); g.roundRect(bx, y - bh / 2, bw, bh, 9); g.fill();
+      g.fillStyle = e.won ? youColor : hexA(themColor, 0.72); g.beginPath(); g.roundRect(bx, y - bh / 2, Math.max(18, bw * pct), bh, 9); g.fill();
+      g.fillStyle = e.won ? youColor : "#b0a8bd"; g.font = font(700, 21); g.textAlign = "right";
+      g.fillText(e.won ? `Cleared · ${e.t.toFixed(1)}s` : `${e.left} left · ${e.t.toFixed(1)}s`, S - 68, y);
+      y += step;
+    });
+  } else {
+    const shown = Math.min(12, Math.max(1, d.tries)), gap = 46, x0 = S / 2 - (shown - 1) * gap / 2;
+    for (let i = 0; i < shown; i++) {
+      g.fillStyle = i === shown - 1 ? youColor : hexA(themColor, 0.45);
+      g.beginPath(); g.arc(x0 + i * gap, 586, i === shown - 1 ? 15 : 11, 0, 6.283); g.fill();
+    }
+    g.fillStyle = "#b0a8bd"; g.font = font(650, 22); g.textAlign = "center"; g.fillText(`Solved in ${tryText(d.tries)}`, S / 2, 638);
+  }
+
+  // Squad strip
+  const squad = Array.isArray(d.squad) && d.squad.length ? d.squad : (p ? p.you.map(t => [t, 1]) : []);
+  if (squad.length) {
+    const kept = squad.filter(x => x[1]).length;
+    g.fillStyle = "#b0a8bd"; g.font = font(750, 18); g.textAlign = "left"; g.fillText("SQUAD", 68, 766);
+    g.textAlign = "right"; g.fillText(Array.isArray(d.squad) && d.squad.length ? `${kept}/${squad.length} survived` : `${squad.length} units`, S - 68, 766);
+    const gap = Math.min(108, (S - 180) / Math.max(1, squad.length)), x0 = S / 2 - (squad.length - 1) * gap / 2, cy = 834, r = 34;
+    squad.forEach(([type, ok], i) => {
+      const cx = x0 + i * gap;
+      g.save(); g.translate(cx, cy);
+      g.beginPath(); g.arc(0, 0, r, 0, 6.283);
+      if (ok) { g.fillStyle = art === "emoji" ? "#211e2b" : youColor; g.fill(); g.strokeStyle = art === "emoji" ? youColor : "rgba(20,16,26,.45)"; g.lineWidth = 3; g.stroke(); }
+      else { g.fillStyle = "#171420"; g.fill(); g.strokeStyle = "#524a63"; g.lineWidth = 2.5; g.setLineDash([6, 5]); g.stroke(); g.setLineDash([]); }
+      if (art === "emoji") { g.globalAlpha = ok ? 1 : 0.4; g.drawImage(emojiSprite(EMOJI[type]), -r * 0.72, -r * 0.72, r * 1.44, r * 1.44); g.globalAlpha = 1; }
+      else {
+        const sc = r * 1.15 / 24, ph = PATHS[type];
+        g.save(); g.scale(sc, sc); g.translate(-12, -12); g.fillStyle = g.strokeStyle = ok ? inkOn(youColor) : "#6a6178"; g.lineWidth = 2.8; g.lineCap = g.lineJoin = "round";
+        if (ph.f) g.fill(ph.f); if (ph.s) g.stroke(ph.s); g.restore();
+      }
+      if (!ok) {
+        g.fillStyle = "#ff6b62"; g.beginPath(); g.arc(r * 0.72, -r * 0.72, 13, 0, 6.283); g.fill();
+        g.strokeStyle = "#16141d"; g.lineWidth = 3; g.lineCap = "round"; g.beginPath();
+        g.moveTo(r * 0.72 - 4.5, -r * 0.72 - 4.5); g.lineTo(r * 0.72 + 4.5, -r * 0.72 + 4.5);
+        g.moveTo(r * 0.72 + 4.5, -r * 0.72 - 4.5); g.lineTo(r * 0.72 - 4.5, -r * 0.72 + 4.5); g.stroke();
+      }
+      g.restore();
+    });
+  }
+
+  // Footer URL baked into image
+  if (window.top === window) {
+    g.strokeStyle = border; g.lineWidth = 1.5; g.beginPath(); g.moveTo(64, 906); g.lineTo(S - 64, 906); g.stroke();
+    g.fillStyle = "#b0a8bd"; g.font = font(650, 22); g.textAlign = "center"; g.fillText(HOME.replace(/^https?:\/\/|\/$/g, ""), S / 2, 944);
+  }
+  return c;
+}
+function openBrag(n) { bragDay = +n; bragNote = ""; bragUrl = dailyCardCanvas(bragDay).toDataURL("image/png"); sync(); }
+function bragSheet() {
+  return [`<div class="stack"><h2>Share result</h2><img class="card" src="${bragUrl}" alt="Daily puzzle scorecard"><p id="bragnote" role="status">${esc(bragNote)}</p></div>`,
+    btn("bragimg", "", "Share card", "primary") + `<div class="row">${btn("bragsave", "", "Save PNG", "quiet")}${btn("bragtxt", "", "Copy text", "quiet")}${btn("unbrag", "", "Done", "quiet")}</div>`];
+}
+function bragSay(t) { bragNote = t; if ($("bragnote")) $("bragnote").textContent = t; }
+function cardBlob(c) { return new Promise(r => c.toBlob ? c.toBlob(b => r(b), "image/png") : r(null)); }
+function downloadPng(url, name) { const a = document.createElement("a"); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); }
+async function shareDailyImage() {
+  const n = bragDay, fname = `pike-and-powder-${dailyIso(n)}.png`, text = dailyText(n);
+  if (window.AndroidBridge && typeof window.AndroidBridge.shareImage === "function") {
+    window.AndroidBridge.shareImage("Pike & Powder", text, fname, bragUrl.split(",")[1] || ""); return;
+  }
+  const blob = await cardBlob(dailyCardCanvas(n));
+  if (blob && typeof File === "function") {
+    const file = new File([blob], fname, { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+  }
+  if (blob && navigator.clipboard && window.ClipboardItem) {
+    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); bragSay("Image copied. Paste it anywhere."); sfx.buy(); return; } catch (e) {}
+  }
+  downloadPng(bragUrl, fname); bragSay("Saved " + fname); sfx.buy();
+}
+function saveDailyImage() {
+  const fname = `pike-and-powder-${dailyIso(bragDay)}.png`;
+  if (window.AndroidBridge && typeof window.AndroidBridge.saveImage === "function") {
+    window.AndroidBridge.saveImage(fname, bragUrl.split(",")[1] || ""); bragSay("Saved to Photos."); sfx.buy(); return;
+  }
+  downloadPng(bragUrl, fname); bragSay("Saved " + fname); sfx.buy();
+}
+async function copyDailyText() {
+  const text = dailyText(bragDay); let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
     const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); try { ok = document.execCommand("copy"); } catch (e2) {} t.remove();
   }
-  say(ok ? "Copied. Paste it anywhere." : text); if (ok) sfx.buy();
+  bragSay(ok ? "Text copied. Paste it anywhere." : text); if (ok) sfx.buy();
 }
 
 const KLEVELS = [
