@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.7.0
+  Pike & Powder  v1.7.1
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.7.1  2026-12-30  Removed Daily puzzle mode and scorecard UI.
   1.7.0  2026-12-29  Revised Puzzle mode: removed the powder-keg gimmick and brought Powder, Smoke, and Rally onto the
                      Plan-and-Watch timeline. Rebuilt all 10 handcrafted puzzles, Lesson 2, the random/daily generator,
                      and the verified 364-day daily list around formations, terrain, and combined-arms timing.
@@ -48,7 +49,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.7.0">
+<meta name="version" content="1.7.1">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve combined-arms tactical puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -215,7 +216,6 @@
     #scrim { display: none; }
     #sheet { top: 0; bottom: auto; max-height: 100%; border-radius: 20px; }
   }
-  .card { width: 100%; border-radius: 16px; border: 1px solid #2c2738; display: block; background: var(--bg); }
   button.hint { box-shadow: 0 0 0 2px var(--you); }
   @media (prefers-reduced-motion: reduce) { #sheet { animation: none; } button, #scrim { transition: none; } }
 </style>
@@ -237,7 +237,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.7.0";
+const VERSION = "1.7.1";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -331,7 +331,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 function loadPrefs() {
   const d = store.get("diff"); if (DIFFS.some(x => x.id === d)) difficulty = d;
   const z = parseFloat(store.get("zoom") || ""); if (z >= 0.6 && z <= 1.6) userZoom = z;
-  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = ["levels", "random"].includes(store.get("pview")) ? store.get("pview") : "daily"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
+  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = store.get("pview") === "random" ? "random" : "levels"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
   const s = store.json("look");
   if (s) {
     if (HEX.test(s.you)) youColor = s.you;
@@ -519,7 +519,7 @@ function foeSpots() { return scn ? scn.p.foe.map(([type, x, y]) => ({ type, x, y
 function startFight() {
   if (!placed().length) return;
   saveRun(); clearFx(); chosen = 0; if (planned()) { resetPlan(); scn.shell = 0; scn.arm = ""; scn.msg = ""; } ammo = "powder"; if (scn && !scnLeft("powder")) ammo = scnLeft("smoke") ? "smoke" : "rally";
-  fieldArmies(); if (scn && scn.src.kind === "daily") dailyTry();
+  fieldArmies();
   startHp = { you: sumHp("you"), foe: sumHp("foe") };
   wave = { gold: 0, lost: 0 }; tapReady = now; wasReady = true; endAt = 0;
   sfx.start(); go("fight");
@@ -728,7 +728,7 @@ function foesRow() {
 }
 function paintHead() {
   const run = state !== "menu";
-  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? (maker && maker.day ? dailyName(maker.day) : "Random puzzle") : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
+  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? "Random puzzle" : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
   $("gold").hidden = !run || !!scn || !!(kr && kr.fixed) || state === "edit" || state === "making"; $("side").classList.toggle("tall", state === "edit"); $("gold-n").textContent = (kr ? kr.gold : gold).toLocaleString();
   const s = $("sound"); s.innerHTML = soundOn ? ICON.on : ICON.off; s.setAttribute("aria-label", soundOn ? "Mute sound" : "Turn sound on");
   const p = $("pause"); p.innerHTML = state === "fight" ? ICON.pause : ICON.gear; p.setAttribute("aria-label", state === "fight" ? "Pause" : "Settings");
@@ -765,15 +765,14 @@ function menuSheet() {
       (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "New run", "quiet")}${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "Rules", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + klearn)];
   }
   if (mode === "puzzles") {
-    const got = store.json("strat") || {}, sub = seg("pview", [["daily", "Daily"], ["levels", "10 puzzles"], ["random", "Random"]], pview), learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time Powder, Smoke and Rally, press Go and watch.</p></div>${sub}`;
-    if (pview === "daily") return dailySheet(head, learn);
+    const got = store.json("strat") || {}, sub = seg("pview", [["levels", "10 puzzles"], ["random", "Random"]], pview), learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time Powder, Smoke and Rally, press Go and watch.</p></div>${sub}`;
     if (pview === "levels") return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, learn];
     const sv = store.json("rpuz"), on = sv && RAND[sv.id] && goodPuzzle(sv.p), n = (store.json("rwins") || {})[randId] || 0;
     return [`${head}<div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${n ? n + " solved" : ""}</span></div>${seg("randid", Object.keys(RAND).map(k => [k, RAND[k].name]), randId)}<p>A new puzzle every time. Each one is tested first, so there's always a way to win.</p></div>`,
       (on ? btn("ron", "", `Continue your ${RAND[sv.id].name.toLowerCase()} puzzle`, "primary") + `<div class="row">${btn("rnew", "", "New puzzle", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>` : btn("rnew", "", "Play", "primary") + learn)];
   }
   if (mode === "create") return createSheet(tabs);
-  return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>${dailyCard()}
+  return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>
     <div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${b > 1 ? "Best: level " + b : ""}</span></div>${seg("diff", DIFFS.map(d => [d.id, d.name]), difficulty, "three")}</div>`,
     (r ? btn("continue", "", `Continue level ${r.level}, ${DIFFS.find(d => d.id === r.runDiff).name}`, "primary") + `<div class="row">${btn("new", "", "Start a new run", "quiet")}${btn("lesson", 0, "How to play", "quiet")}</div>` : btn("new", "", "Play", "primary") + btn("lesson", 0, "How to play", "quiet"))];
 }
@@ -819,8 +818,8 @@ let sheetKey = "";
 function sync() {
   dirty = true; paintHead();
   const f = document.activeElement, keep = f && f.dataset && f.dataset.act ? `[data-act="${f.dataset.act}"][data-arg="${f.dataset.arg || ""}"]` : null;
-  const s = bragDay ? bragSheet() : sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
-  const key = s ? (bragDay ? "brag" : sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
+  const s = sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
+  const key = s ? (sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
   if (s) {
     if (key !== sheetKey) { sheet.hidden = true; void sheet.offsetWidth; }   // restart the entry animation only for a new sheet
     sheet.innerHTML = `<div class="body">${s[0]}</div><div class="foot">${s[1]}</div>`; sheet.querySelector(".body").scrollTop = top;
@@ -872,7 +871,7 @@ function syncFight() {
   if (cool.lastElementChild.textContent !== txt) cool.lastElementChild.textContent = txt;
 }
 const ACT = {
-  daily() { startDaily(); }, lesson(i) { startLesson(+i); }, klesson() { startKingLesson(); }, brag: openBrag, unbrag() { bragDay = 0; bragUrl = ""; bragNote = ""; sync(); }, bragimg: shareDailyImage, bragsave: saveDailyImage, bragtxt: copyDailyText,
+  lesson(i) { startLesson(+i); }, klesson() { startKingLesson(); },
   sound() { soundOn = !soundOn; store.set("sound", soundOn ? "on" : "off"); if (soundOn) sfx.place(); paintHead(); },
   pause() { if (!paused) { paused = true; pointer = null; drag = null; sync(); } },
   resume() { paused = false; sync(); },
@@ -916,7 +915,6 @@ sheet.addEventListener("input", e => {
 panel.addEventListener("input", e => { if (e.target.id === "lname") { ed.d.name = e.target.value.slice(0, 28); paintHead(); keepDraft(); return; } if (e.target.id === "sr") shellTime(+e.target.value); });
 document.addEventListener("keydown", e => {
   if (e.target.id === "addcode" && e.key === "Enter") return addLevel();
-  if (bragDay) { if (e.key === "Escape") ACT.unbrag(); return; }
   if (sharing) { if (e.key === "Escape") ACT.unshare(); return; }
   if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.key !== "Escape") return;
   if (guideOpen) { if (e.key === "Escape") ACT.guide(); return; }
@@ -1521,7 +1519,7 @@ function randomPuzzle(fresh) {
   go("making"); const id = randId; makePuzzle(id, p => { store.set("rpuz", { id, p }); beginScn(p, { kind: "random", id }); });
 }
 function showSolution() {
-  const s = scn.p.sol; if (!s) return; scn.peek = true; if (scn.src.kind === "daily") dailyPeek(); s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; r.post = u.post ? { ...u.post } : null; }); scn.shells = s.shells.map(x => ({ ...x, kind: x.kind || "powder", id: uid(), fired: false })); scn.shell = chosen = 0; scn.arm = ""; scn.msg = scn.src.kind === "daily" ? "This plan works, but it won't count for today." : scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
+  const s = scn.p.sol; if (!s) return; scn.peek = true; s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; r.post = u.post ? { ...u.post } : null; }); scn.shells = s.shells.map(x => ({ ...x, kind: x.kind || "powder", id: uid(), fired: false })); scn.shell = chosen = 0; scn.arm = ""; scn.msg = scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
 }
 /* ── Plan and watch ── */
 const KEG = { r: 0.18, dmg: 45, fuse: 0.3 }, PLAN_MAX = 12, PLAN_R = 0.16, PLAN_DMG = 28, SMOKE_R = 0.21, RALLY_R = 0.45;
@@ -1568,11 +1566,10 @@ function stalemate() {
 function endWatch() {   // a failed plan goes straight back to the drawing board, with trails
   const foes = living("foe").length, you = living("you").length; scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t;
   if (won) return endPuzzle();
-  if (scn.src.kind === "daily") dailyLog(scn.t, foes, scn.p.foe.length);
   scn.fails++;
-  scn.msg = scn.stale ? "Stalemate — no way across." : scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works" + (scn.src.kind === "daily" && !dailyState(scn.src.n).won ? ", but then today won't count." : "."); banner = ""; retryPuzzle();
+  scn.msg = scn.stale ? "Stalemate — no way across." : scn.t >= 30 ? "Time ran out." : you ? "Not enough survivors." : `Your line fell at ${scn.t.toFixed(1)}s with ${foes} ${foes === 1 ? "enemy" : "enemies"} left.`; if (scn.p.sol && scn.fails === 3) scn.msg = "Stuck? The settings menu can show you a plan that works."; banner = ""; retryPuzzle();
 }
-function stopWatch() { if (!endAt) { if (scn.src.kind === "daily") dailyLog(scn.t, living("foe").length, scn.p.foe.length); scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
+function stopWatch() { if (!endAt) { scn.last = [...scn.trace.values()]; scn.lastEnd = scn.t; scn.msg = "Stopped at " + scn.t.toFixed(1) + "s."; retryPuzzle(); } }
 function marks() { return [...scn.kegs, ...(scn.wall ? scn.wall.gaps.map(g => ({ x: g.x, y: scn.wall.y })) : [])]; }
 function placeShell(p) {
   const kind = ORDERS.includes(scn.arm) ? scn.arm : "powder";
@@ -1707,9 +1704,9 @@ function drawPlanOver() {
 function retryPuzzle() { clearFx(); units = []; endAt = 0; Object.assign(scn, { lost: 0, stale: false, t: 0, acc: 0, used: { powder: 0, smoke: 0, rally: 0 }, won: false }); resetPlan(); go("setup"); }
 function scnLeft(k) { if (scn.p.watch) return 0; const n = scn.p.ammo[k]; return n == null ? Infinity : n - scn.used[k]; }
 function scnGoals() { const s = scnView(); return [[scn.p.goal, scn.won], ...(scn.p.stars || [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]]).map(([text, ok]) => [text, scn.won && ok(s)])]; }
-function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "daily" && !scn.peek) dailyWin(n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
+function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
 function puzzleSheet() {
-  if (lesson()) return lessonSheet(); if (scn.src.kind === "daily" && scn.won) return dailyDone();
+  if (lesson()) return lessonSheet();
   const s = scn.src, next = s.kind === "list" && s.i + 1 < PUZZLES.length, w = scn.won;
   const main = w && s.kind === "random" ? btn("rnew", "", "Next random puzzle", "primary") : w && next ? btn("puzzle", s.i + 1, "Next: " + PUZZLES[s.i + 1].name, "primary") : w && s.kind === "test" ? btn("eback", "", "Back to editing", "primary") : btn("retry", "", w ? "Play again" : "Retry", "primary");
   const back = s.kind === "test" ? (w ? "" : btn("eback", "", "Back to editing", "quiet")) : btn("menu", "", s.kind === "custom" ? "My levels" : "All puzzles", "quiet");
@@ -1749,7 +1746,7 @@ function lessonSheet() {
   const w = scn.won, i = scn.src.i, alt = `<div class="row">${btn("new", "", "Play Endless", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`, run = savedRun() ? `<div class="row">${btn("menu", "", "Menu", "quiet")}</div>` : alt;
   if (!w) return [`<div class="stack"><h2>Not this time</h2><p>Your line-up is kept, so you can go again.</p></div>`, btn("retry", "", "Try again", "primary") + btn("menu", "", "Skip the tutorial", "quiet")];
   if (!i) return [`<div class="stack"><h2>Line held</h2><p>That's the fight. Endless is this, wave after wave, with gold to spend in between. The next lesson is about planning Powder and Smoke ahead of time.</p></div>`, btn("lesson", 1, "Next lesson", "primary") + run];
-  return [`<div class="stack"><h2>You're ready</h2><p>Every puzzle works like that—some also give Rally to swing troops into a flank. There's a new one each day.</p></div>`, btn("daily", "", "Play today's puzzle", "primary") + `<div class="row">${btn("klesson", "", "King lesson", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`];
+  return [`<div class="stack"><h2>You're ready</h2><p>Every puzzle works like that—some also give Rally to swing troops into a flank.</p></div>`, btn("puzzle", 0, "Play Puzzle 1", "primary") + `<div class="row">${btn("klesson", "", "King lesson", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>`];
 }
 const KLESSON = {
   id: "kl", name: "King lesson", par: 5, losses: 1, shells: 1,
@@ -1778,280 +1775,6 @@ function kingCoach(u, p, z) {
   if (tac.turn === 1) return "<b>1 move left.</b> Move another unit, attack, or try your Shell.";
   if (tac.turn === 2 && tac.shells) return "<b>Take the enemy king</b> (crown) to win. Your <b>Shell</b> blasts a cross of 5 squares whenever you need it.";
   return `<b>Turn ${tac.turn}.</b> Take the enemy king and keep yours. You can Undo anytime.`;
-}
-
-/* Daily puzzle. Each entry is "k.plan" (base-36): k is the smallest offset from dateSeed(day) (MMDDYYYY)
-   that yields a verified solvable puzzle, and plan is a winning plan seed. Past the end of the list,
-   makeDaily() searches deterministically on-device from dateSeed(day) + k and caches the result for the day.
-   Rebuild or extend with: node build-daily.mjs index.html [days] [startDay] */
-const DAILY = [];
-const HOME = "https://jakobwrites.github.io/pike-and-powder/";   // where shared results send people, also from the app
-const DAY0 = Date.UTC(2026, 11, 23), DAYTIER = ["normal", "normal", "normal", "hard", "hard", "easy", "easy"];   // day 1 was a Wednesday
-function dice(a) { return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-function today() { const d = new Date(); return Math.max(1, Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - DAY0) / 864e5) + 1); }
-const tierOf = n => DAYTIER[(n - 1) % 7];
-const WDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function dailyName(n) {
-  const dt = new Date(DAY0 + (n - 1) * 864e5);
-  return `${WDAYS[dt.getUTCDay()]} ${String(dt.getUTCDate()).padStart(2, "0")} ${MONS[dt.getUTCMonth()]} ${dt.getUTCFullYear()} Puzzle`;
-}
-function dateSeed(n) {
-  const dt = new Date(DAY0 + (n - 1) * 864e5);
-  return (dt.getUTCMonth() + 1) * 1e6 + dt.getUTCDate() * 1e4 + dt.getUTCFullYear();
-}
-function dailyPuzzle(n) {
-  const row = DAILY[n - 1]; if (!row) return null;
-  const [k, b] = row.split(".").map(x => parseInt(x, 36)), p = rollPuzzle(tierOf(n), dice(dateSeed(n) + k));
-  p.id = "daily"; p.name = dailyName(n); if (b) p.sol = guess(p, false, dice(b)); return p;
-}
-/* Deterministic fallback past the precomputed DAILY list: finds the first verified dateSeed(n) + k on-device and caches it for the day. */
-function makeDaily(n, done) {
-  const tier = tierOf(n), base = dateSeed(n), [tries, lo, hi] = { easy: [60, 5, 22], normal: [80, 3, 12], hard: [110, 2, 6] }[tier];
-  const job = maker = { day: n, k: 0, p: null, stage: 0, i: 0, wins: 0, sol: null };
-  const slice = () => {
-    if (maker !== job) return;
-    const t0 = performance.now();
-    while (performance.now() - t0 < 22) {
-      if (!job.p) { job.seed = base + job.k++; job.p = rollPuzzle(tier, dice(job.seed)); job.stage = job.i = job.wins = 0; job.sol = null; }
-      if (job.stage === 0) { if (trial(job.p, guess(job.p, true, dice(9e6 + job.i * 7 + job.seed * 13))).won) { job.p = null; continue; } if (++job.i >= 12) { job.stage = 1; job.i = 0; } continue; }
-      const i = ++job.i, g = guess(job.p, false, dice(i)), r = trial(job.p, g);
-      if (r.won) { job.wins++; if (!job.sol || r.lost < job.sol.lost) job.sol = { ...g, lost: r.lost }; }
-      if (job.wins > hi || (i === 40 && !job.wins)) { job.p = null; continue; }
-      if (i >= tries) {
-        if (job.wins >= lo) { maker = null; job.p.id = "daily"; job.p.name = dailyName(n); job.p.sol = job.sol; return done(job.p); }
-        job.p = null;
-      }
-    }
-    const el = $("making"); if (el) el.textContent = `Tested ${job.k} ${job.k === 1 ? "layout" : "layouts"} so far.`;
-    setTimeout(slice, 0);
-  };
-  setTimeout(slice, 30);
-}
-/* n = the day this is about, last = the last day solved */
-function dailyState(n) {
-  const d = store.json("daily") || {}, keep = { streak: d.streak || 0, best: d.best || 0, last: d.last || 0 };
-  return d.n === n ? { tries: 0, stars: 0, won: false, peek: false, ...d, ...keep } : { n, tries: 0, stars: 0, won: false, peek: false, ...keep };
-}
-function streakNow() { const d = dailyState(today()); return d.last >= today() - 1 ? d.streak : 0; }
-function startDaily() {
-  mode = "puzzles"; pview = "daily"; const n = today(), d = dailyState(n), launch = p => { beginScn(p, { kind: "daily", n }); if (d.peek && !d.won) scn.peek = true; };
-  const p = dailyPuzzle(n); if (p) return launch(p);
-  const sv = store.json("dpuz"); if (sv && sv.n === n && goodPuzzle(sv.p) && !(sv.p.kegs && sv.p.kegs.length)) return launch(sv.p);
-  tac = null; kr = null; scn = null; units = []; clearFx(); go("making");
-  makeDaily(n, p => { store.set("dpuz", { n, p }); launch(p); });
-}
-function dailyTry() { scn.counted = false; const d = dailyState(scn.src.n); if (!d.won && !d.peek) { d.tries++; store.set("daily", d); } }
-function dailyPeek() { const d = dailyState(scn.src.n); if (!d.won) { d.peek = true; store.set("daily", d); } }
-function dailyLog(t, left, total) {
-  const d = dailyState(scn.src.n); if (d.won || d.peek) return;
-  const log = Array.isArray(d.log) ? d.log.slice(-39) : [];
-  log.push({ t: +t.toFixed(1), left, total, won: false });
-  d.log = log; store.set("daily", d);
-}
-function dailyWin(stars) {   // only the first solve of the day counts
-  const d = dailyState(scn.src.n); if (d.won) return; scn.counted = true;
-  const t = +scn.t.toFixed(1), total = scn.p.foe.length, aliveIds = new Set(living("you").map(u => u.rosterId));
-  const log = Array.isArray(d.log) ? d.log.slice(-39) : [];
-  log.push({ t, left: 0, total, won: true });
-  d.won = true; d.stars = stars; d.time = t; d.foes = total; d.log = log;
-  d.squad = roster.filter(r => r.place).map(r => [r.type, aliveIds.has(r.id) ? 1 : 0]);
-  d.streak = d.last === d.n - 1 ? d.streak + 1 : 1; d.last = d.n; d.best = Math.max(d.best, d.streak); store.set("daily", d);
-}
-const tryText = n => n + (n === 1 ? " try" : " tries"), dayText = n => n + (n === 1 ? " day" : " days");
-function dailyNote(d) { return d.won ? `Solved in ${tryText(d.tries)}` : d.peek ? "Plan shown, so today doesn't count" : d.tries ? tryText(d.tries) + " so far" : RAND[tierOf(d.n)].name + ". Same puzzle for everyone"; }
-function dailyCard() { const d = dailyState(today()); return `<div class="kinds">${btn("daily", "", `${puzzleIcon()}<span>${dailyName(d.n)}</span><small>${dailyNote(d)}</small>`)}</div>`; }
-function dailySheet(head, learn) {
-  const n = today(), d = dailyState(n), s = streakNow();
-  return [`${head}<div class="stack"><div class="between"><h3>${dailyName(n)}</h3>${d.won ? starText(d.stars) : `<span class="own">${RAND[tierOf(n)].name}</span>`}</div><p>${d.won ? `Solved in ${tryText(d.tries)}. A new puzzle arrives at midnight.` : d.peek ? "You've seen the plan, so today doesn't count. A new puzzle arrives at midnight." : "Everyone gets the same puzzle today. Each press of Go is one try, and your first solve is the one that counts."}</p></div>
-    <dl class="stats"><div><dt>Tries today</dt><dd>${d.tries}</dd></div><div><dt>Streak</dt><dd>${s}</dd></div><div><dt>Best streak</dt><dd>${d.best}</dd></div></dl>`,
-    (d.won ? btn("brag", n, "Share result", "primary") + btn("daily", "", "Play it again", "quiet") : btn("daily", "", d.tries ? "Keep trying" : "Play", "primary")) + learn];
-}
-function dailyDone() {
-  const n = scn.src.n, d = dailyState(n), s = d.streak;
-  return [`<div class="stack"><h2>Solved</h2><p>${dailyName(n)}, ${scn.t.toFixed(1)} seconds.</p></div>${!d.won ? "<p>Not counted because the plan was shown. A new puzzle arrives at midnight.</p>" : `${scn.counted ? "" : "<h3>This try</h3>"}${goalList(scnGoals())}<p>${scn.counted ? "Your result" : "Your result today, from your first solve"}: ${tryText(d.tries)}, ${d.stars} of 3 stars. ${s > 1 ? `Streak: ${dayText(s)}.` : "Come back tomorrow to start a streak."}</p>`}`,
-    (d.won ? btn("brag", n, "Share result", "primary") : "") + `<div class="row">${btn("retry", "", "Replay", d.won ? "quiet" : "")}${btn("menu", "", "All puzzles", "quiet")}</div>`];
-}
-function dailyText(n) {
-  const d = dailyState(n); const url = window.top === window ? "\n" + HOME : "";   // no link when embedded, because game sites don't allow links out
-  return `Pike & Powder — ${dailyName(n)}\n${"★".repeat(d.stars)}${"☆".repeat(3 - d.stars)} in ${tryText(d.tries)}${d.streak > 1 ? "\nStreak: " + dayText(d.streak) : ""}${url}`;
-}
-let bragDay = 0, bragUrl = "", bragNote = "";
-function dailyIso(n) { const dt = new Date(DAY0 + (n - 1) * 864e5); return dt.toISOString().slice(0, 10); }
-/* Spoiler-free 1000×1000 scorecard PNG: today's terrain contours, stars, stats, battle log, and surviving squad. */
-function dailyCardCanvas(n) {
-  const S = 1000, c = document.createElement("canvas"); c.width = c.height = S;
-  const g = c.getContext("2d"), d = dailyState(n), tier = RAND[tierOf(n)].name;
-  const p = dailyPuzzle(n) || (store.json("dpuz")?.n === n ? store.json("dpuz").p : null);
-  const bg = oled ? "#000000" : "#16141d", cardBg = oled ? "rgba(18,15,26,.86)" : "rgba(33,30,43,.86)", border = "#2c2738";
-  const font = (w, sz) => `${w} ${sz}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-  g.fillStyle = bg; g.fillRect(0, 0, S, S);
-  const g1 = g.createRadialGradient(160, 120, 0, 160, 120, 620); g1.addColorStop(0, hexA(youColor, 0.09)); g1.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = g1; g.fillRect(0, 0, S, S);
-  const g2 = g.createRadialGradient(840, 880, 0, 840, 880, 620); g2.addColorStop(0, hexA(themColor, 0.08)); g2.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = g2; g.fillRect(0, 0, S, S);
-
-  if (p) {   // subtle contour lines & river/wall silhouette from today's puzzle — zero spoilers
-    g.save(); g.beginPath(); g.roundRect(22, 22, S - 44, S - 44, 34); g.clip();
-    let q = ((p.seed * 131) % 2147483646) + 1; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd();
-    const waves = Array.from({ length: 6 }, (_, i) => { const a = rnd() * 6.283, f = 2.2 + i * 1.3; return [Math.cos(a) * f, Math.sin(a) * f, rnd() * 6.283, 1 / (1 + i * 0.6)]; });
-    const cell = 16, nx = Math.ceil(S / cell) + 1, ny = Math.ceil(S / cell) + 1, h = new Float32Array(nx * ny);
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let v = 0, x = i * cell / S, y = j * cell / S; for (const w of waves) v += Math.sin(w[0] * x + w[1] * y * PASPECT + w[2]) * w[3]; h[j * nx + i] = v; }
-    for (let k = 0; k < 13; k++) {
-      const lv = -2.4 + k * 0.4; g.beginPath();
-      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-        const a = h[j * nx + i] - lv, b = h[j * nx + i + 1] - lv, e = h[(j + 1) * nx + i] - lv, f = h[(j + 1) * nx + i + 1] - lv, pts = [];
-        if (a * b < 0) pts.push([i + a / (a - b), j]); if (b * f < 0) pts.push([i + 1, j + b / (b - f)]);
-        if (e * f < 0) pts.push([i + e / (e - f), j + 1]); if (a * e < 0) pts.push([i, j + a / (a - e)]);
-        for (let r = 0; r + 1 < pts.length; r += 2) { g.moveTo(pts[r][0] * cell, pts[r][1] * cell); g.lineTo(pts[r + 1][0] * cell, pts[r + 1][1] * cell); }
-      }
-      g.strokeStyle = `rgba(246,242,248,${k % 4 === 0 ? 0.14 : 0.07})`; g.lineWidth = 1.5; g.stroke();
-    }
-    if (p.wall) {
-      const wy = p.wall.y * S, wh = 22;
-      g.fillStyle = p.wall.kind === "river" ? "rgba(28,74,110,.26)" : "rgba(108,102,115,.2)";
-      g.fillRect(22, wy - wh, S - 44, wh * 2);
-      g.strokeStyle = p.wall.kind === "river" ? "rgba(150,205,240,.28)" : "rgba(160,154,170,.22)";
-      g.lineWidth = 1.5; g.beginPath(); g.moveTo(22, wy - wh); g.lineTo(S - 22, wy - wh); g.moveTo(22, wy + wh); g.lineTo(S - 22, wy + wh); g.stroke();
-    }
-    g.restore();
-  }
-  g.strokeStyle = border; g.lineWidth = 2; g.beginPath(); g.roundRect(22, 22, S - 44, S - 44, 34); g.stroke();
-
-  // Top bar: emblem + brand + tier pill
-  g.fillStyle = "#211e2b"; g.strokeStyle = "#373146"; g.lineWidth = 2; g.beginPath(); g.roundRect(64, 56, 52, 52, 14); g.fill(); g.stroke();
-  g.save(); g.translate(90, 82); g.scale(1.45, 1.45); g.translate(-12, -12); g.fillStyle = g.strokeStyle = youColor; g.lineWidth = 2.6; g.lineCap = g.lineJoin = "round";
-  if (PATHS.pike.f) g.fill(PATHS.pike.f); if (PATHS.pike.s) g.stroke(PATHS.pike.s); g.restore();
-  g.fillStyle = "#f6f2f8"; g.font = font(850, 29); g.textAlign = "left"; g.textBaseline = "middle"; g.fillText("PIKE & POWDER", 132, 83);
-  g.font = font(800, 21); const pillW = Math.max(122, g.measureText(tier.toUpperCase()).width + 44);
-  g.fillStyle = "#1b1824"; g.strokeStyle = hexA(themColor, 0.55); g.lineWidth = 2; g.beginPath(); g.roundRect(S - 64 - pillW, 60, pillW, 44, 22); g.fill(); g.stroke();
-  g.fillStyle = themColor; g.textAlign = "center"; g.fillText(tier.toUpperCase(), S - 64 - pillW / 2, 83);
-
-  // Title
-  g.fillStyle = "#f6f2f8"; g.font = font(850, 48); g.textAlign = "center"; g.fillText(dailyName(n), S / 2, 174);
-
-  // Stars
-  const drawStar = (cx, cy, r, lit) => {
-    g.save(); g.translate(cx, cy);
-    if (lit) { g.shadowColor = "rgba(242,197,106,.45)"; g.shadowBlur = 22; }
-    g.beginPath();
-    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.44 : r; i ? g.lineTo(Math.cos(a) * rad, Math.sin(a) * rad) : g.moveTo(Math.cos(a) * rad, Math.sin(a) * rad); }
-    g.closePath(); g.fillStyle = lit ? "#f2c56a" : "#2f293d"; g.fill(); g.restore();
-  };
-  for (let i = 0; i < 3; i++) drawStar(S / 2 + (i - 1) * 106, 260, 40, i < d.stars);
-
-  // 3-column stats strip
-  g.fillStyle = cardBg; g.strokeStyle = border; g.lineWidth = 2; g.beginPath(); g.roundRect(64, 330, S - 128, 114, 22); g.fill(); g.stroke();
-  const cols = [["TRIES", String(d.tries)], ["TIME", d.time ? d.time.toFixed(1) + "s" : "—"], ["STREAK", dayText(d.streak || 1)]];
-  cols.forEach(([k, v], i) => {
-    const x = 64 + (S - 128) * (i + 0.5) / 3;
-    if (i) { g.strokeStyle = border; g.lineWidth = 1.5; g.beginPath(); g.moveTo(64 + (S - 128) * i / 3, 354); g.lineTo(64 + (S - 128) * i / 3, 420); g.stroke(); }
-    g.fillStyle = "#b0a8bd"; g.font = font(700, 18); g.textAlign = "center"; g.fillText(k, x, 364);
-    g.fillStyle = i === 0 ? youColor : "#f6f2f8"; g.font = font(850, 36); g.fillText(v, x, 408);
-  });
-
-  // Battle log (Wordle-style try rows)
-  const log = Array.isArray(d.log) && d.log.length ? d.log : null;
-  g.fillStyle = "#b0a8bd"; g.font = font(750, 18); g.textAlign = "left"; g.fillText("BATTLE LOG", 68, 486);
-  const foeCount = d.foes || (p ? p.foe.length : 0);
-  if (foeCount) { g.textAlign = "right"; g.fillText(foeCount + " enemies", S - 68, 486); }
-  if (log) {
-    const trimmed = log.length > 5 ? log.length - 4 : 0, rows = trimmed ? log.slice(-4) : log;
-    let y = 524;
-    if (trimmed) {
-      g.fillStyle = "#8f86a0"; g.font = font(650, 20); g.textAlign = "left"; g.fillText(`+${trimmed} earlier ${trimmed === 1 ? "try" : "tries"}`, 68, y); y += 38;
-    }
-    const step = rows.length <= 3 ? 48 : 42;
-    rows.forEach((e, idx) => {
-      const num = trimmed + idx + 1, pct = e.won ? 1 : clamp((e.total - e.left) / Math.max(1, e.total), 0.08, 0.96);
-      g.fillStyle = e.won ? "#f6f2f8" : "#b0a8bd"; g.font = font(750, 21); g.textAlign = "left"; g.fillText("Try " + num, 68, y);
-      const bx = 164, bw = 532, bh = 18;
-      g.fillStyle = "#1d1a26"; g.beginPath(); g.roundRect(bx, y - bh / 2, bw, bh, 9); g.fill();
-      g.fillStyle = e.won ? youColor : hexA(themColor, 0.72); g.beginPath(); g.roundRect(bx, y - bh / 2, Math.max(18, bw * pct), bh, 9); g.fill();
-      g.fillStyle = e.won ? youColor : "#b0a8bd"; g.font = font(700, 21); g.textAlign = "right";
-      g.fillText(e.won ? `Cleared · ${e.t.toFixed(1)}s` : `${e.left} left · ${e.t.toFixed(1)}s`, S - 68, y);
-      y += step;
-    });
-  } else {
-    const shown = Math.min(12, Math.max(1, d.tries)), gap = 46, x0 = S / 2 - (shown - 1) * gap / 2;
-    for (let i = 0; i < shown; i++) {
-      g.fillStyle = i === shown - 1 ? youColor : hexA(themColor, 0.45);
-      g.beginPath(); g.arc(x0 + i * gap, 586, i === shown - 1 ? 15 : 11, 0, 6.283); g.fill();
-    }
-    g.fillStyle = "#b0a8bd"; g.font = font(650, 22); g.textAlign = "center"; g.fillText(`Solved in ${tryText(d.tries)}`, S / 2, 638);
-  }
-
-  // Squad strip
-  const squad = Array.isArray(d.squad) && d.squad.length ? d.squad : (p ? p.you.map(t => [t, 1]) : []);
-  if (squad.length) {
-    const kept = squad.filter(x => x[1]).length;
-    g.fillStyle = "#b0a8bd"; g.font = font(750, 18); g.textAlign = "left"; g.fillText("SQUAD", 68, 766);
-    g.textAlign = "right"; g.fillText(Array.isArray(d.squad) && d.squad.length ? `${kept}/${squad.length} survived` : `${squad.length} units`, S - 68, 766);
-    const gap = Math.min(108, (S - 180) / Math.max(1, squad.length)), x0 = S / 2 - (squad.length - 1) * gap / 2, cy = 834, r = 34;
-    squad.forEach(([type, ok], i) => {
-      const cx = x0 + i * gap;
-      g.save(); g.translate(cx, cy);
-      g.beginPath(); g.arc(0, 0, r, 0, 6.283);
-      if (ok) { g.fillStyle = art === "emoji" ? "#211e2b" : youColor; g.fill(); g.strokeStyle = art === "emoji" ? youColor : "rgba(20,16,26,.45)"; g.lineWidth = 3; g.stroke(); }
-      else { g.fillStyle = "#171420"; g.fill(); g.strokeStyle = "#524a63"; g.lineWidth = 2.5; g.setLineDash([6, 5]); g.stroke(); g.setLineDash([]); }
-      if (art === "emoji") { g.globalAlpha = ok ? 1 : 0.4; g.drawImage(emojiSprite(EMOJI[type]), -r * 0.72, -r * 0.72, r * 1.44, r * 1.44); g.globalAlpha = 1; }
-      else {
-        const sc = r * 1.15 / 24, ph = PATHS[type];
-        g.save(); g.scale(sc, sc); g.translate(-12, -12); g.fillStyle = g.strokeStyle = ok ? inkOn(youColor) : "#6a6178"; g.lineWidth = 2.8; g.lineCap = g.lineJoin = "round";
-        if (ph.f) g.fill(ph.f); if (ph.s) g.stroke(ph.s); g.restore();
-      }
-      if (!ok) {
-        g.fillStyle = "#ff6b62"; g.beginPath(); g.arc(r * 0.72, -r * 0.72, 13, 0, 6.283); g.fill();
-        g.strokeStyle = "#16141d"; g.lineWidth = 3; g.lineCap = "round"; g.beginPath();
-        g.moveTo(r * 0.72 - 4.5, -r * 0.72 - 4.5); g.lineTo(r * 0.72 + 4.5, -r * 0.72 + 4.5);
-        g.moveTo(r * 0.72 + 4.5, -r * 0.72 - 4.5); g.lineTo(r * 0.72 - 4.5, -r * 0.72 + 4.5); g.stroke();
-      }
-      g.restore();
-    });
-  }
-
-  // Footer URL baked into image
-  if (window.top === window) {
-    g.strokeStyle = border; g.lineWidth = 1.5; g.beginPath(); g.moveTo(64, 906); g.lineTo(S - 64, 906); g.stroke();
-    g.fillStyle = "#b0a8bd"; g.font = font(650, 22); g.textAlign = "center"; g.fillText(HOME.replace(/^https?:\/\/|\/$/g, ""), S / 2, 944);
-  }
-  return c;
-}
-function openBrag(n) { bragDay = +n; bragNote = ""; bragUrl = dailyCardCanvas(bragDay).toDataURL("image/png"); sync(); }
-function bragSheet() {
-  return [`<div class="stack"><h2>Share result</h2><img class="card" src="${bragUrl}" alt="Daily puzzle scorecard"><p id="bragnote" role="status">${esc(bragNote)}</p></div>`,
-    btn("bragimg", "", "Share card", "primary") + `<div class="row">${btn("bragsave", "", "Save PNG", "quiet")}${btn("bragtxt", "", "Copy text", "quiet")}${btn("unbrag", "", "Done", "quiet")}</div>`];
-}
-function bragSay(t) { bragNote = t; if ($("bragnote")) $("bragnote").textContent = t; }
-function cardBlob(c) { return new Promise(r => c.toBlob ? c.toBlob(b => r(b), "image/png") : r(null)); }
-function downloadPng(url, name) { const a = document.createElement("a"); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); }
-async function shareDailyImage() {
-  const n = bragDay, fname = `pike-and-powder-${dailyIso(n)}.png`, text = dailyText(n);
-  if (window.AndroidBridge && typeof window.AndroidBridge.shareImage === "function") {
-    window.AndroidBridge.shareImage("Pike & Powder", text, fname, bragUrl.split(",")[1] || ""); return;
-  }
-  const blob = await cardBlob(dailyCardCanvas(n));
-  if (blob && typeof File === "function") {
-    const file = new File([blob], fname, { type: "image/png" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === "AbortError") return; }
-    }
-  }
-  if (blob && navigator.clipboard && window.ClipboardItem) {
-    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); bragSay("Image copied. Paste it anywhere."); sfx.buy(); return; } catch (e) {}
-  }
-  downloadPng(bragUrl, fname); bragSay("Saved " + fname); sfx.buy();
-}
-function saveDailyImage() {
-  const fname = `pike-and-powder-${dailyIso(bragDay)}.png`;
-  if (window.AndroidBridge && typeof window.AndroidBridge.saveImage === "function") {
-    window.AndroidBridge.saveImage(fname, bragUrl.split(",")[1] || ""); bragSay("Saved to Photos."); sfx.buy(); return;
-  }
-  downloadPng(bragUrl, fname); bragSay("Saved " + fname); sfx.buy();
-}
-async function copyDailyText() {
-  const text = dailyText(bragDay); let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
-    const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); try { ok = document.execCommand("copy"); } catch (e2) {} t.remove();
-  }
-  bragSay(ok ? "Text copied. Paste it anywhere." : text); if (ok) sfx.buy();
 }
 
 const KLEVELS = [
