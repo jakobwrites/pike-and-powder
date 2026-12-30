@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 JS = r'''([d0, d1]) => {
   store.set("tut", "1");
-  const tierNeed = { easy: [60, 6, 20], normal: [90, 3, 10], hard: [130, 2, 6] };
+  const tierNeed = { easy: [60, 5, 22], normal: [80, 3, 12], hard: [110, 2, 6] };
   const eps = [1e-6, -1e-6, 1e-5, -1e-5, 1e-4, -1e-4, 3e-4, -3e-4];
   const out = [];
   for (let d = d0; d < d1; d++) {
@@ -22,7 +22,7 @@ JS = r'''([d0, d1]) => {
     for (let k = 0; k < 4000 && !found; k++) {
       const seed = base + k, p = rollPuzzle(tier, dice(seed));
       let bare = false;
-      for (let i = 0; i < 32; i++) if (trial(p, guess(p, true, dice(9e6 + i * 7 + seed * 13))).won) { bare = true; break; }
+      for (let i = 0; i < 12; i++) if (trial(p, guess(p, true, dice(9e6 + i * 7 + seed * 13))).won) { bare = true; break; }
       if (bare) continue;
       const wins = [];
       for (let i = 1; i <= n; i++) {

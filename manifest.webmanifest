@@ -1,7 +1,7 @@
 {
   "name": "Pike & Powder",
   "short_name": "Pike & Powder",
-  "description": "Hold the line in real time, take the king on a chess-like board, solve powder keg puzzles, or build your own levels.",
+  "description": "Hold the line in real time, take the king on a chess-like board, solve combined-arms tactical puzzles, or build your own levels.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
