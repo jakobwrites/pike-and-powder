@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html lang="en" class="oled">
 <!--
-  Pike & Powder  v1.7.1
+  Pike & Powder  v1.7.2
   Version = MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features or levels, 1.0.0 for the public release.
   When releasing: update VERSION in the script, the version meta tag, this list and the file name.
 
+  1.7.2  2026-12-31  Removed Random run from Take the King and Random puzzles from Puzzle mode.
   1.7.1  2026-12-30  Removed Daily puzzle mode and scorecard UI.
   1.7.0  2026-12-29  Revised Puzzle mode: removed the powder-keg gimmick and brought Powder, Smoke, and Rally onto the
                      Plan-and-Watch timeline. Rebuilt all 10 handcrafted puzzles, Lesson 2, the random/daily generator,
@@ -49,7 +50,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="chrome" content="#000000">
-<meta name="version" content="1.7.1">
+<meta name="version" content="1.7.2">
 <meta name="description" content="Hold the line in real time, take the king on a chess-like board, solve combined-arms tactical puzzles, or build your own levels.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -237,7 +238,7 @@
 </div>
 <script>
 "use strict";
-const VERSION = "1.7.1";
+const VERSION = "1.7.2";
 /* ───────── Data ───────── */
 const TYPES = {
   pike:    { name: "Pike",    side: "you", hp: 58, dmg: 9,  range: 0.075, speed: 0.10, cd: 0.74, role: "Covers units beside it, stops cavalry" },
@@ -308,7 +309,6 @@ const panel = $("panel"), sheet = $("sheet");
 let youColor = THEMES[0].you, themColor = THEMES[0].them, themeName = "pastel", art = "icons";
 let oled = true, kmoves = 2;   // kmoves = your moves per turn in Take the king
 let userZoom = 1, soundOn = true, mode = "endless", guideOpen = false;
-let kview = "levels", pview = "levels", randId = "easy";
 let seed = 0, chosen = 0, ammo = "powder", clouds = [], pulses = [];   // chosen = placed unit being given a stance
 let difficulty = "easy", runDiff = "easy";      // menu choice / difficulty locked to the current run
 let dpr = 1, W = 1, H = 1, dirty = true;
@@ -331,7 +331,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 function loadPrefs() {
   const d = store.get("diff"); if (DIFFS.some(x => x.id === d)) difficulty = d;
   const z = parseFloat(store.get("zoom") || ""); if (z >= 0.6 && z <= 1.6) userZoom = z;
-  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2; kview = store.get("kview") === "run" ? "run" : "levels"; pview = store.get("pview") === "random" ? "random" : "levels"; randId = RAND[store.get("randid")] ? store.get("randid") : "easy";
+  soundOn = store.get("sound") !== "off"; skill = ["easy", "normal", "hard"].includes(store.get("skill")) ? store.get("skill") : "easy"; mode = ["tactics", "puzzles", "create"].includes(store.get("mode")) ? store.get("mode") : "endless"; kmoves = [1, 2, 3, 4].includes(+store.get("kmoves")) ? +store.get("kmoves") : 2;
   const s = store.json("look");
   if (s) {
     if (HEX.test(s.you)) youColor = s.you;
@@ -728,8 +728,8 @@ function foesRow() {
 }
 function paintHead() {
   const run = state !== "menu";
-  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : state === "making" ? "Random puzzle" : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : kr ? "Level " + kr.level : run ? "Level " + level : "Pike & Powder";
-  $("gold").hidden = !run || !!scn || !!(kr && kr.fixed) || state === "edit" || state === "making"; $("side").classList.toggle("tall", state === "edit"); $("gold-n").textContent = (kr ? kr.gold : gold).toLocaleString();
+  $("title").textContent = editing() ? ed.d.name || "New " + KIND[ed.d.type].noun : scn ? scn.p.name : kr && kr.fixed ? kr.fixed.name : run ? "Level " + level : "Pike & Powder";
+  $("gold").hidden = !run || !!scn || !!kr || state === "edit"; $("side").classList.toggle("tall", state === "edit"); $("gold-n").textContent = gold.toLocaleString();
   const s = $("sound"); s.innerHTML = soundOn ? ICON.on : ICON.off; s.setAttribute("aria-label", soundOn ? "Mute sound" : "Turn sound on");
   const p = $("pause"); p.innerHTML = state === "fight" ? ICON.pause : ICON.gear; p.setAttribute("aria-label", state === "fight" ? "Pause" : "Settings");
   p.style.visibility = paused || guideOpen ? "hidden" : "";
@@ -748,28 +748,20 @@ function settingsSheet() {
     <div class="stack"><h3>Background</h3>${seg("oled", [["0", "Dark"], ["1", "OLED black"]], oled ? "1" : "0")}</div>
     <div class="stack"><h3>Unit art</h3>${seg("art", [["icons", "Icons"], ["emoji", "Emoji"]], art)}</div>
     <div class="stack"><h3>Unit size</h3>${seg("zoom", [["0.8", "Small"], ["1", "Normal"], ["1.25", "Large"], ["1.5", "Largest"]], String([0.8, 1, 1.25, 1.5].reduce((a, b) => Math.abs(b - userZoom) < Math.abs(a - userZoom) ? b : a)))}</div>`,
-    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kingLesson() ? btn("menu", "", "Skip the tutorial", "quiet") : kr && kr.fixed ? btn("menu", "", "Quit to menu", "quiet") : tac ? btn("menu", "", state === "plan" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", scn.src.kind === "lesson" ? "Skip the tutorial" : "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
+    btn("resume", "", state === "fight" ? "Resume" : "Done", "primary") + ((scn || kr || {}).src?.kind === "test" ? btn("eback", "", "Back to editing", "quiet") : editing() ? btn("menu", "", "Quit to menu (keeps your draft)", "quiet") : kingLesson() ? btn("menu", "", "Skip the tutorial", "quiet") : tac ? btn("menu", "", "Quit to menu", "quiet") : scn ? (scn.p.sol && state === "setup" ? btn("solve", "", "Show a plan that works", "quiet") : "") + btn("menu", "", scn.src.kind === "lesson" ? "Skip the tutorial" : "Quit to menu", "quiet") : state === "menu" || state === "dead" ? "" : btn("menu", "", state === "fight" ? "Quit to menu (replays this level)" : "Save and quit to menu", "quiet")) + btn("guide", "", "Field guide", "quiet") + `<p class="ver">Version ${VERSION}</p>`];
 }
 function menuSheet() {
   const r = savedRun(), b = best(difficulty), tabs = seg("mode", [["endless", "Endless"], ["tactics", "King"], ["puzzles", "Puzzles"], ["create", "Create"]], mode);
   if (mode === "tactics") {
-    const k = savedKing(), top = (store.json("kbest") || {})[bestKey(skill, kmoves)];
-    const sub = seg("kview", [["levels", "10 levels"], ["run", "Random run"]], kview), got = store.json("klevels") || {}, klearn = `<div class="row">${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>`;
-    if (kview === "levels") return [`${tabs}<div class="stack"><h2>Take the king</h2><p>Every unit moves its own way, like chess. Take their king and keep yours.</p></div>${sub}
+    const got = store.json("klevels") || {}, klearn = `<div class="row">${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "How units move", "quiet")}</div>`;
+    return [`${tabs}<div class="stack"><h2>Take the king</h2><p>Every unit moves its own way, like chess. Take their king and keep yours.</p></div>
       <div class="stack"><h3>Enemy</h3>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
       <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>
       <div class="battles">${KLEVELS.map((x, i) => btn("klevel", i, `<span>${i + 1}. ${x.name}</span><small>${x.brief}</small>${starText(got[levelKey(x.id, kmoves)] || 0)}`)).join("")}</div>`, klearn];
-    return [`${tabs}<div class="stack"><h2>Take the king</h2><p>A new board every level. Spend the gold, face a bigger army. Lose your king and the run ends.</p></div>${sub}
-      <div class="stack"><div class="between"><h3>Enemy</h3><span style="color:var(--dim)">${top > 1 ? "Best: level " + top : ""}</span></div>${seg("skill", Object.keys(SKILL).map(k => [k, SKILL[k].name]), skill)}<p>${SKILL[skill].note}</p></div>
-      <div class="stack"><h3>Your moves per turn</h3>${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kmoves))}</div>`,
-      (k ? btn("kingon", "", `Continue level ${k.level}, ${SKILL[k.skill].name}${(k.moves || 2) === 2 ? "" : `, ${k.moves} ${k.moves > 1 ? "moves" : "move"}`}`, "primary") + `<div class="row">${btn("kingnew", "", "New run", "quiet")}${btn("klesson", "", "How to play", "quiet")}${btn("guide", "", "Rules", "quiet")}</div>` : btn("kingnew", "", "Play", "primary") + klearn)];
   }
   if (mode === "puzzles") {
-    const got = store.json("strat") || {}, sub = seg("pview", [["levels", "10 puzzles"], ["random", "Random"]], pview), learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time Powder, Smoke and Rally, press Go and watch.</p></div>${sub}`;
-    if (pview === "levels") return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, learn];
-    const sv = store.json("rpuz"), on = sv && RAND[sv.id] && goodPuzzle(sv.p), n = (store.json("rwins") || {})[randId] || 0;
-    return [`${head}<div class="stack"><div class="between"><h3>Difficulty</h3><span style="color:var(--dim)">${n ? n + " solved" : ""}</span></div>${seg("randid", Object.keys(RAND).map(k => [k, RAND[k].name]), randId)}<p>A new puzzle every time. Each one is tested first, so there's always a way to win.</p></div>`,
-      (on ? btn("ron", "", `Continue your ${RAND[sv.id].name.toLowerCase()} puzzle`, "primary") + `<div class="row">${btn("rnew", "", "New puzzle", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>` : btn("rnew", "", "Play", "primary") + learn)];
+    const got = store.json("strat") || {}, learn = `<div class="row">${btn("lesson", 1, "How to play", "quiet")}${btn("guide", "", "Field guide", "quiet")}</div>`, head = `${tabs}<div class="stack"><h2>Find the setup</h2><p>Place your squad, time Powder, Smoke and Rally, press Go and watch.</p></div>`;
+    return [`${head}<div class="battles">${PUZZLES.map((x, i) => btn("puzzle", i, `<span>${i + 1}. ${x.name}</span><small>${x.goal}</small>${starText(got[x.id] || 0)}`)).join("")}</div>`, learn];
   }
   if (mode === "create") return createSheet(tabs);
   return [`${tabs}<div class="stack"><h2>Hold the line</h2><p>Place your troops, then tap the field to drop artillery on whatever reaches them.</p></div>
@@ -792,7 +784,6 @@ function shopSheet() {
     <div class="stack lg"><div class="between"><h3>Recruit</h3>${seg("qty", [["1", "1"], ["5", "×5"], ["max", "Max"]], buyQty)}</div>${buyQty === "1" ? "" : "<p>Joins as one unit with the combined strength.</p>"}${rows}</div>`,
     btn("setline", "", "Set the line", "primary")];
 }
-function makingSheet() { return [`<div class="stack"><h2>Building your puzzle</h2><p>Playing it out to make sure it can be won.</p><p id="making">Tested 0 layouts so far.</p></div>`, btn("menu", "", "Cancel", "quiet")]; }
 function guideSheet() {
   const g = (t, b, x) => `<div>${glyph(t)}<span><b>${b}</b> ${x}</span></div>`, land = (z, b, x) => `<div><canvas data-zone="${z}" width="68" height="52"></canvas><span><b>${b}</b> ${x}</span></div>`;
   const same = `<h3>Terrain and pikes</h3><p>These work the same in every mode.</p><div class="rules">${land(1, "Hill", "Archers shoot a third farther and hit half again as hard.")}${land(-1, "Bog", "Units move at about half speed.")}
@@ -818,7 +809,7 @@ let sheetKey = "";
 function sync() {
   dirty = true; paintHead();
   const f = document.activeElement, keep = f && f.dataset && f.dataset.act ? `[data-act="${f.dataset.act}"][data-arg="${f.dataset.arg || ""}"]` : null;
-  const s = sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "kshop" ? kingShop() : state === "kdead" ? kingDead() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : state === "making" ? makingSheet() : null;
+  const s = sharing ? shareSheet() : guideOpen ? guideSheet() : paused ? settingsSheet() : state === "menu" ? menuSheet() : state === "between" ? shopSheet() : state === "dead" ? deadSheet() : state === "sdone" ? puzzleSheet() : state === "kdone" ? kingDone() : null;
   const key = s ? (sharing ? "share" : guideOpen ? "guide" : paused ? "settings" : state) : "", old = sheet.querySelector(".body"), top = key === sheetKey && old ? old.scrollTop : 0;
   if (s) {
     if (key !== sheetKey) { sheet.hidden = true; void sheet.offsetWidth; }   // restart the entry animation only for a new sheet
@@ -850,8 +841,8 @@ function sync() {
     syncFight();
   } else if (state === "plan") planPanel();
   else if (state === "edit") editPanel();
-  else if (state === "kset") { setPanel(); if (!paused) { kr.stage = "kset"; saveKing(); } }
-  else { panel.innerHTML = ""; if (state === "between" && !paused) saveRun(); if (state === "kshop" && !paused) { kr.stage = "kshop"; saveKing(); } }
+  else if (state === "kset") setPanel();
+  else { panel.innerHTML = ""; if (state === "between" && !paused) saveRun(); }
   if (keep && !document.activeElement.dataset.act) { const el = document.querySelector(keep); if (el && !el.disabled) el.focus({ preventScroll: true }); }
 }
 function paintAmmo() {
@@ -881,8 +872,7 @@ const ACT = {
   ammo(k) { ammo = k; paintAmmo(); syncFight(); }, stance(k) { const r = roster.find(r => r.id === chosen); if (r) { r.stance = k; if (k !== "hold") r.post = null; } sync(); },
   clearpost() { const r = roster.find(r => r.id === chosen); if (r) r.post = null; sync(); },
   pickup() { const r = roster.find(r => r.id === chosen); if (r) { r.place = null; r.post = null; } chosen = 0; sync(); }, unchoose() { chosen = 0; sync(); },
-  kview(k) { kview = k; store.set("kview", k); sync(); }, pview(k) { pview = k; store.set("pview", k); sync(); }, randid(k) { randId = k; store.set("randid", k); sync(); },
-  klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { kingLesson() ? startKingLesson() : startKingLevel(kr.fixed, kr.src); }, ron() { randomPuzzle(false); }, rnew() { randomPuzzle(true); }, solve: showSolution,
+  klevel(i) { startKingLevel(KLEVELS[+i], { kind: "list", i: +i }); }, kagain() { kingLesson() ? startKingLesson() : startKingLevel(kr.fixed, kr.src); }, solve: showSolution,
   ekind(k) { openEditor(blankLevel(k)); keepDraft(); }, edraft() { const d = store.json("draft"); if (goodLevel(d)) openEditor(d); }, cedit(id) { const d = myLevels().find(x => x.id === id); if (d) openEditor(d); }, cplay(id) { const d = myLevels().find(x => x.id === id); if (d) playLevel(d, "custom"); },
   share(id) { sharing = myLevels().find(x => x.id === id) || null; shareNote = ""; sync(); }, unshare() { sharing = null; sync(); }, copy: copyCode, addlevel: addLevel,
   send() { navigator.share({ title: "Pike & Powder", text: `Play my Pike & Powder level “${sharing.name}”. Paste this into Create:\n${levelCode(sharing)}` }).catch(() => {}); },
@@ -893,7 +883,7 @@ const ACT = {
   wipe() { if (!wiping) { wiping = true; return sync(); } store.set("customs", myLevels().filter(x => x.id !== ed.d.id)); store.del("draft"); wiping = false; ACT.menu(); },
   tarm(k) { const kind = ORDERS.includes(k) ? k : "powder"; scn.arm = scn.arm === kind ? "" : kind; scn.shell = 0; sync(); }, tminus() { shellTime(theShell().t - 0.25); }, tplus() { shellTime(theShell().t + 0.25); }, tdone() { scn.shell = 0; sync(); },
   tdrop() { scn.shells = scn.shells.filter(x => x.id !== scn.shell); scn.shell = 0; sync(); }, stop: stopWatch, fast() { scn.fast = !scn.fast; panel.innerHTML = ""; sync(); },
-  kingnew: newKing, kingon: resumeKing, kstart: startKing, kup: buyKing, enlist, kset() { muster(); go("kset"); }, undo: undoTurn, shell() { tac.arm = !tac.arm; tac.sel = 0; sync(); },
+  kstart: startKing, undo: undoTurn, shell() { tac.arm = !tac.arm; tac.sel = 0; sync(); },
   new: freshRun, continue: resumeRun, fight: startFight, auto: autoDeploy, recruit, merge, up: buyUp,
   diff(id) { difficulty = id; store.set("diff", id); sync(); },
   clear() { chosen = 0; if (scn) { scn.shells = []; scn.shell = 0; scn.arm = ""; } for (const r of roster) { r.place = null; r.post = null; } sync(); },
@@ -918,7 +908,7 @@ document.addEventListener("keydown", e => {
   if (sharing) { if (e.key === "Escape") ACT.unshare(); return; }
   if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.key !== "Escape") return;
   if (guideOpen) { if (e.key === "Escape") ACT.guide(); return; }
-  if (e.key === "Escape" || e.key === "p") { if (paused) ACT.resume(); else if (state !== "menu" && state !== "dead" && !["kdead", "kdone", "making"].includes(state) && state !== "sdone") ACT.pause(); }
+  if (e.key === "Escape" || e.key === "p") { if (paused) ACT.resume(); else if (state !== "menu" && state !== "dead" && state !== "kdone" && state !== "sdone") ACT.pause(); }
   else if (state === "fight" && !paused && "123".includes(e.key)) { const k = Object.keys(AMMO)[e.key - 1]; if (!scn || scnLeft(k) > 0) ACT.ammo(k); }
   else if (state === "setup" && !paused && e.key >= "1" && e.key <= "5") { const t = YOURS[e.key - 1]; if (unplaced(t).length) ACT.pick(t); }
 });
@@ -943,15 +933,7 @@ const SKILL = {
   normal: { name: "Normal", moves: 1, care: 0.5, start: 3, step: 0.7, rush: 8, note: "One enemy move per turn, and it guards its units. Undo within your turn." },
   hard:   { name: "Hard",   moves: 2, care: 1,   start: 3, step: 0.6, rush: 1, note: "Two enemy moves per turn. Undo within your turn." },
 };
-const KCOST = { pike: 12, sword: 12, bow: 10, cavalry: 14 }, KPAY = { pike: 5, sword: 5, bow: 4, cavalry: 6, king: 10 };
-const KUPS = {
-  shells: ["Shells per level", n => "" + (1 + n), 14, 9],
-  blast:  ["Shell damage", n => "" + (2 + n), 18, 3],
-  armor:  ["Armor", n => "+" + n + " health", 20, 6],
-  king:   ["King's health", n => "" + (6 + 2 * n), 14, 6],
-  bounty: ["Bounty", n => "+" + n * 25 + "% gold", 12, 6],
-  drill:  ["Moves per turn", n => "" + ((kr && kr.moves || 2) + n), 90, 1],
-};
+const KCOST = { pike: 12, sword: 12, bow: 10, cavalry: 14 };
 const ARMY = 9, CAMPROW = 5;
 let tac = null, kr = null, skill = "easy";   // kr = the saved run, tac = the board being played
 const STALL = 12;   // from this turn on, enemy guards come out and attack
@@ -1044,19 +1026,10 @@ function foeReply(from) {
 function starText(n) { return `<span class="stars" aria-label="${n} of 3 stars">${"★".repeat(n)}<span class="no">${"★".repeat(3 - n)}</span></span>`; }
 function cx(c) { return (c + 0.5) / COLS; } function cy(r) { return (r + 0.5) / ROWS; }
 function byId(id) { return units.find(u => u.id === id && u.hp > 0); }
-/* ── The run: every level is a random board with a king on each side ── */
 function rollGrid() {
   const R = n => Math.floor(Math.random() * n), g = Array.from({ length: ROWS }, () => Array(COLS).fill("."));
   for (const ch of ["^", "~", "^", "~", R(2) ? "^" : "~"]) { let c = R(COLS), r = 1 + R(ROWS - 2); for (let i = 1 + R(3); i > 0; i--) { g[r][c] = ch; const d = ORTH[R(4)]; c = clamp(c + d[0], 0, COLS - 1); r = clamp(r + d[1], 1, ROWS - 2); } }
   return g.map(x => x.join(""));
-}
-function rollBoard() {
-  const R = n => Math.floor(Math.random() * n), g = rollGrid();
-  const k = SKILL[kr.skill], want = Math.floor(k.start + (kr.level - 1) * k.step), n = Math.min(10, want), foe = [], used = {};
-  const put = (type, rows, ai) => { for (let i = 0; i < 60; i++) { const c = type === "king" ? 2 + R(3) : R(COLS), r = rows[R(rows.length)]; if (!used[c + "," + r]) { used[c + "," + r] = 1; foe.push([type, c, r, ai]); return; } } };
-  put("king", [0], "guard");
-  for (let i = 0; i < n; i++) { const t = kr.level === 1 ? ["sword", "pike", "bow"][(i + kr.seed) % 3] : ["pike", "sword", "bow", "cavalry"][R(4)]; put(t, t === "bow" ? [0, 1] : [1, 2], i === 0 ? "adv" : t === "cavalry" && R(2) ? "hunt" : R(2) ? "adv" : "guard"); }
-  kr.map = g; kr.foe = foe; kr.tough = Math.max(0, Math.floor((want - 8) / 2));
 }
 function foeHp(type) { return PIECE[type].hp + (type === "king" ? Math.min(10, Math.floor(kr.level / 2)) : 0) + kr.tough; }
 function yourHp(type) { return PIECE[type].hp + (type === "king" ? 2 * kr.up.king : kr.up.armor); }
@@ -1064,19 +1037,6 @@ function seat(u) {   // first free camp square for a new recruit: fighters in fr
   const rows = u.type === "bow" ? [6, 7, 5] : u.type === "king" ? [7, 6] : [5, 6, 7];
   for (const r of rows) for (const c of [3, 2, 4, 1, 5, 0, 6]) if (!kr.roster.some(o => o !== u && o.c === c && o.r === r)) { u.c = c; u.r = r; return; }
 }
-function newKing() {
-  kr = { v: 1, skill, moves: kmoves, level: 1, gold: 0, seed: Math.floor(Math.random() * 1e6), stage: "kset", up: { shells: 0, blast: 0, armor: 0, king: 0, bounty: 0, drill: 0 }, kills: 0, turns: 0, earned: 0, fallen: 0, roster: [], map: null, foe: null, tough: 0, next: 1 };
-  for (const type of ["king", "pike", "sword", "cavalry", "bow"]) { const u = { id: kr.next++, type, c: -1, r: -1 }; kr.roster.push(u); seat(u); }
-  newBest = false; rollBoard(); muster(); go("kset");
-}
-function saveKing() { if (kr && !kr.fixed) store.set("krun", kr); }
-function savedKing() {
-  const k = store.json("krun"), t = Object.keys(PIECE), sq = (c, r) => Number.isInteger(c) && Number.isInteger(r) && onBoard(c, r);
-  return k && k.v === 1 && SKILL[k.skill] && (k.moves === undefined || [1, 2, 3, 4].includes(k.moves)) && ["kset", "kshop"].includes(k.stage) && Number.isFinite(k.level) && Number.isFinite(k.gold) && k.up && Object.keys(KUPS).every(x => Number.isFinite(k.up[x])) &&
-    Array.isArray(k.roster) && k.roster.some(u => u.type === "king") && k.roster.every(u => t.includes(u.type) && sq(u.c, u.r)) && Array.isArray(k.map) && k.map.length === ROWS && k.map.every(m => m.length === COLS) &&
-    Array.isArray(k.foe) && k.foe.some(f => f[0] === "king") && k.foe.every(f => t.includes(f[0]) && sq(f[1], f[2])) ? k : null;
-}
-function resumeKing() { kr = savedKing(); if (!kr) return newKing(); newBest = false; muster(); go(kr.stage); }
 /* Put both armies on the board for the current level. */
 function muster() {
   scn = null; clearFx(); endAt = 0; nextId = 1;
@@ -1086,19 +1046,13 @@ function muster() {
   tac = { b: { id: (kr.fixed ? kr.map.join("") : kr.seed) + "-" + kr.level, map: kr.map }, skill: kr.skill, turn: 1, moves, left: moves, shells: kr.fixed ? kr.fixed.shells : 1 + kr.up.shells, sel: 0, arm: false, chain: 0, lost: 0, history: [], queue: [], plan: [], doom: false, result: "", memo: {} };
   readFoe();
 }
-function startKing() { saveKing(); tac.sel = 0; sfx.start(); go("plan"); }
+function startKing() { tac.sel = 0; sfx.start(); go("plan"); }
 /* Rearranging the camp before a level: drop on a free square to move, on a friend to swap. */
 function station(u, c, r) {
   if (r < CAMPROW) { note({ x: cx(c), y: cy(r) }, "Your camp is the bottom 3 rows"); sfx.deny(); return sync(); }
   const o = at(units, c, r), a = kr.roster.find(x => x.id === u.rid), move = (p, q, c, r) => { p.c = p.hc = q.c = c; p.r = p.hr = q.r = r; p.x = cx(c); p.y = cy(r); };
   if (o && o !== u) move(o, kr.roster.find(x => x.id === o.rid), u.c, u.r);
   move(u, a, c, r); tac.sel = 0; readFoe(); sfx.place(); sync();
-}
-function buyKing(k) { const c = kprice(k); if (kr.gold < c || kr.up[k] >= KUPS[k][3]) return; kr.gold -= c; kr.up[k]++; sfx.buy(); sync(); }
-function kprice(k) { return Math.round(KUPS[k][2] * Math.pow(1.6, kr.up[k])); }
-function enlist(type) {
-  if (kr.gold < KCOST[type] || kr.roster.length > ARMY) return;
-  kr.gold -= KCOST[type]; const u = { id: kr.next++, type, c: -1, r: -1 }; kr.roster.push(u); seat(u); sfx.buy(); sync();
 }
 function memo(key, fn) { const k = key + "|" + tac.turn + "|" + tac.left + "|" + tac.history.length + "|" + state; if (!(k in tac.memo)) tac.memo = { ...(Object.keys(tac.memo).length > 40 ? {} : tac.memo), [k]: fn() }; return tac.memo[k]; }
 /* Enemies this unit can hit by stepping first: target id → the step, the damage and whether the step is safe. */
@@ -1117,10 +1071,9 @@ function readFoe() { const r = foeReply(units); tac.plan = r.acts; tac.doom = !k
 function remember() { tac.history.push(structuredClone({ units: units.filter(u => u.hp > 0), turn: tac.turn, left: tac.left, shells: tac.shells, lost: tac.lost })); }
 function undoTurn() {
   const h = tac.history.pop(); if (!h || tac.queue.length) return;
-  if (state === "kdead") kr.turns -= tac.turn;
   units = h.units; for (const u of units) { u.x = cx(u.c); u.y = cy(u.r); }
   Object.assign(tac, { turn: h.turn, left: h.left, shells: h.shells, lost: h.lost, sel: 0, chain: 0, memo: {}, arm: false, result: "" });
-  endAt = 0; clearFx(); readFoe(); saveKing(); go("plan");
+  endAt = 0; clearFx(); readFoe(); go("plan");
 }
 /* The queue animates one step at a time: { u, x, y, dur, end } glides a unit, then runs end(). */
 function glide(u, x, y, dur, end) { tac.queue.push({ u, x, y, dur, end, t: 0 }); }
@@ -1184,39 +1137,16 @@ function tacBusy() { return !!tac && (tac.queue.length > 0 || endAt > 0 || units
 function award(key, id, n) { const all = store.json(key) || {}; if (n > (all[id] || 0)) { all[id] = n; store.set(key, all); } }
 function endBattle() {
   endAt = 0; kr.turns += tac.turn;
-  if (kr.fixed) { if (tac.result === "won" && kr.src.kind === "list") award("klevels", levelKey(kr.fixed.id, kr.moves), kGoals().filter(g => g[1]).length); return go("kdone"); }
-  if (tac.result !== "won") { recordKing(); store.del("krun"); return go("kdead"); }
-  const left = alive(units, "foe").map(u => u.type), dead = kr.foe.map(f => f[0]); for (const t of left) dead.splice(dead.indexOf(t), 1);
-  const quick = Math.max(0, 8 - tac.turn); kr.earned = Math.round(dead.reduce((n, t) => n + KPAY[t], 0) * (1 + kr.up.bounty * 0.25)) + quick; kr.quick = quick; kr.gold += kr.earned; kr.kills += dead.length; kr.fallen = tac.lost;
-  const alivers = new Set(alive(units, "you").map(u => u.rid)); kr.roster = kr.roster.filter(u => alivers.has(u.id));
-  kr.level++; kr.stage = "kshop"; recordKing(); rollBoard(); muster(); go("kshop");
+  if (tac.result === "won" && kr.src.kind === "list") award("klevels", levelKey(kr.fixed.id, kr.moves), kGoals().filter(g => g[1]).length);
+  go("kdone");
 }
-const bestKey = (k, n) => (n || 2) === 2 ? k : k + n;   // bests are kept per number of moves, so they stay comparable
 const levelKey = (id, n) => (n || 2) === 2 ? id : id + ":" + n;   // level stars are kept per number of moves too
-function recordKing() { const key = bestKey(kr.skill, kr.moves); if (kr.level < 2) return; const all = store.json("kbest") || {}; if (kr.level > (all[key] || 0)) { all[key] = kr.level; store.set("kbest", all); newBest = true; } }
 function goalList(g) { return `<ul class="goals">${g.map(x => `<li class="${x[1] ? "" : "miss"}"><span class="stars">${x[1] ? "★" : '<span class="no">★</span>'}</span>${x[0]}</li>`).join("")}</ul>`; }
-function kingShop() {
-  const ups = Object.keys(KUPS).map(k => { const [name, show, , max] = KUPS[k], n = kr.up[k], m = n >= max, c = kprice(k); return btn("kup", k, `<span>${name}</span><span class="money">${m ? "Max" : c}</span><small>${show(n)}${m ? "" : " → " + show(n + 1)}</small>`, "", m || kr.gold < c); }).join("");
-  const size = kr.roster.length - 1, full = size >= ARMY;
-  const rows = Object.keys(KCOST).map(t => `<div class="unit"><div class="disc">${glyph(t)}</div><div><b>${PIECE[t].name}</b><span class="own">${kr.roster.filter(u => u.type === t).length || ""}</span><small>${PIECE[t].how}. Beats ${PLURAL[PIECE[t].beats]}.</small></div>
-      <div class="acts">${btn("enlist", t, `<span class="money">${KCOST[t]}</span>`, "buy", full || kr.gold < KCOST[t], `aria-label="Recruit ${PIECE[t].name} for ${KCOST[t]} gold"`)}</div></div>`).join("");
-  const foes = ["pike", "sword", "bow", "cavalry"].map(t => [t, kr.foe.filter(f => f[0] === t).length]).filter(x => x[1]);
-  return [`<div class="stack"><h2>King taken</h2><p><span class="money">+${kr.earned}</span> gold${kr.quick ? `, ${kr.quick} of it for speed` : ""}. ${kr.fallen ? kr.fallen + (kr.fallen > 1 ? " units" : " unit") + " lost" : "No losses"}. Survivors heal in full.</p></div>
-    <div class="stack"><h3>Next level</h3>${kr.level === SKILL[kr.skill].rush && kr.level > 1 ? '<p class="warn">From here on, the enemy gets 2 moves a turn.</p>' : ""}<div class="foes">${foes.map(([t, n]) => `<span>${glyph(t)}${n} ${PIECE[t].name}</span>`).join("")}</div></div>
-    <div class="stack lg"><div class="between"><h3>Recruit</h3><span class="own">${full ? "Army full" : size + " of " + ARMY + " units"}</span></div>${rows}</div>
-    <div class="stack"><h3>Upgrades</h3><div class="ups">${ups}</div></div>`, btn("kset", "", "Set the board", "primary")];
-}
-function kingDead() {
-  const b = (store.json("kbest") || {})[bestKey(kr.skill, kr.moves)] || 0;
-  return [`<div class="stack"><h2>Your king fell at level ${kr.level}</h2><p>${newBest ? "New best on " + SKILL[kr.skill].name + "." : "Best on " + SKILL[kr.skill].name + (b > 1 ? ": level " + b + "." : ": none yet. Beat level 1 to set one.")}</p></div>
-    <dl class="stats"><div><dt>Kings</dt><dd>${kr.level - 1}</dd></div><div><dt>Kills</dt><dd>${kr.kills}</dd></div><div><dt>Turns</dt><dd>${kr.turns}</dd></div></dl>`,
-    (kr.skill === "easy" && tac.history.length ? btn("undo", "", "Undo and keep playing", "primary") + `<div class="row">${btn("kingnew", "", "New run", "quiet")}${btn("menu", "", "Menu", "quiet")}</div>` : btn("kingnew", "", "New run", "primary") + btn("menu", "", "Menu", "quiet"))];
-}
 function setPanel() {
   const u = byId(tac.sel), p = u && PIECE[u.type];
-  panel.innerHTML = `<p class="role wrap">${u ? `<b>${u.side === "foe" ? "Enemy " + p.name.toLowerCase() : p.name}</b> ${p.how}. ${u.side === "you" ? "Tap a camp square to place it, or a friend to swap." : p.beats ? "Beats " + PLURAL[p.beats] + "." : "Take him to win the level."}` : kr.level === 1 ? "Take their king, keep yours. Drag your units around the bottom 3 rows, then start. You move first." : "Drag your units around the bottom 3 rows. Tap an enemy to see its moves."}</p>
-    ${kr.fixed || kr.level === 1 ? seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kr.moves || 2)) : ""}
-    <div class="row push">${btn("kstart", "", kr.fixed ? "Start" : "Start level " + kr.level, "primary")}</div>`;
+  panel.innerHTML = `<p class="role wrap">${u ? `<b>${u.side === "foe" ? "Enemy " + p.name.toLowerCase() : p.name}</b> ${p.how}. ${u.side === "you" ? "Tap a camp square to place it, or a friend to swap." : p.beats ? "Beats " + PLURAL[p.beats] + "." : "Take him to win the level."}` : "Take their king, keep yours. Drag your units around the bottom 3 rows, then start. You move first."}</p>
+    ${seg("kmoves", [1, 2, 3, 4].map(n => [String(n), n + (n > 1 ? " moves" : " move")]), String(kr.moves || 2))}
+    <div class="row push">${btn("kstart", "", "Start", "primary")}</div>`;
 }
 function planPanel() {
   const u = byId(tac.sel), p = u && PIECE[u.type], busy = tac.queue.length > 0 || endAt > 0, z = u ? cellZone(u.c, u.r) : 0, tut = kingLesson();
@@ -1448,76 +1378,7 @@ function guess(p, bare, R = Math.random) {
   }
   return { you, shells };
 }
-/* Combined-arms puzzle roller: terrain, rivers/walls, and Powder/Smoke/Rally kits (zero kegs). */
-const RAND = {
-  easy:   { name: "Easy",   budget: 8,  w: { rider: 3, grunt: 11, shot: 4, brute: 3, captain: 1 }, squad: 3, most: 16, need: 3, tries: 60 },
-  normal: { name: "Normal", budget: 13, w: { rider: 4, grunt: 9,  shot: 5, brute: 4, captain: 2 }, squad: 4, most: 8,  need: 2, tries: 80 },
-  hard:   { name: "Hard",   budget: 16, w: { rider: 4, grunt: 7,  shot: 5, brute: 5, captain: 3 }, squad: 4, most: 4,  need: 1, tries: 110 },
-};
-function rollPuzzle(id, R = Math.random) {
-  const k = RAND[id], pick = a => a[Math.floor(R() * a.length)], foe = layoutFoes(rollFoes(k.budget + Math.floor(R() * 4), k.w, true, R)).map(f => [f.type, +clamp(f.x + (R() - 0.5) * 0.05, 0.06, 0.94).toFixed(3), +f.y.toFixed(3)]);
-  const you = [pick(["pike", "pike", "sword"])]; while (you.length < k.squad) you.push(pick(YOURS));
-  const p = { id: "random", watch: true, name: "Random puzzle", seed: 1 + Math.floor(R() * 99999), goal: "Defeat every enemy", brief: "", you, shells: 1, smoke: 0, rally: 0, kegs: [], foe };
-  const kind = R();
-  if (kind < 0.26) {
-    p.wall = { y: +(0.4 + R() * 0.1).toFixed(3), kind: "river", gaps: R() < 0.45 ? [+(0.22 + R() * 0.16).toFixed(2), +(0.62 + R() * 0.16).toFixed(2)] : [+(0.28 + R() * 0.44).toFixed(2)] };
-  } else if (kind < 0.40) {
-    const wy = +(0.29 + R() * 0.05).toFixed(3);
-    p.wall = { y: wy, kind: "wall", gaps: [+(0.3 + R() * 0.4).toFixed(2)] };
-    for (const f of p.foe) {
-      if (f[0] === "grunt" || f[0] === "rider") f[2] = +(wy + 0.06 + R() * 0.05).toFixed(3);
-      else f[2] = +(Math.min(f[2], wy - 0.08)).toFixed(3);
-    }
-  }
-  const hasShot = foe.some(f => f[0] === "shot"), wallClosed = p.wall && p.wall.kind === "wall";
-  const r = R();
-  if (id === "easy") {
-    if (hasShot && r < 0.40) { p.shells = 1; p.smoke = 1; }
-    else if (r < 0.72) { p.shells = 1; p.rally = 1; }
-    else { p.shells = 2; }
-  } else if (id === "normal") {
-    if (!wallClosed && hasShot && r < 0.16) { p.shells = 0; p.smoke = 1; p.rally = 1; }
-    else if (hasShot && r < 0.50) { p.shells = 1; p.smoke = 1; p.rally = R() < 0.5 ? 1 : 0; }
-    else if (r < 0.76) { p.shells = 1; p.rally = 1; }
-    else { p.shells = 2; p.smoke = hasShot && R() < 0.5 ? 1 : 0; }
-  } else {
-    if (hasShot && r < 0.48) { p.shells = 2; p.smoke = 1; p.rally = R() < 0.55 ? 1 : 0; }
-    else if (hasShot && r < 0.72) { p.shells = 1; p.smoke = 1; p.rally = 1; }
-    else { p.shells = 2; p.rally = 1; }
-  }
-  p.brief = p.wall ? (p.wall.kind === "river" ? "A Powder blast drops the bridge and anyone on it." : "The gate stays shut until Powder blows it open.")
-    : p.smoke && p.rally ? "Blind their archers with Smoke, and use Rally to flank."
-    : p.smoke ? "Drop Smoke on enemy archers to cut their range."
-    : p.rally ? "Use Rally to regroup or swing around a flank."
-    : "Use hills, stances and timed Powder to break their line.";
-  return p;
-}
-/* Works through candidates a slice at a time so the page stays responsive. Accepts one that needs your orders, can be won, and isn't a pushover. */
 let maker = null;
-function makePuzzle(id, done) {
-  const job = maker = { id, p: null, stage: 0, n: 0, wins: 0, sol: null, spare: null, made: 0 };
-  const slice = () => {
-    if (maker !== job) return;
-    const t0 = performance.now();
-    while (performance.now() - t0 < 22) {
-      if (!job.p) { job.p = rollPuzzle(id); job.made++; job.stage = job.n = job.wins = 0; job.sol = null; }
-      if (job.stage === 0) { if (trial(job.p, guess(job.p, true)).won) { job.p = null; continue; } if (++job.n >= 12) { job.stage = 1; job.n = 0; } continue; }
-      const g = guess(job.p, false), r = trial(job.p, g); job.n++;
-      if (r.won) { job.wins++; if (!job.sol || r.lost < job.sol.lost) job.sol = { ...g, lost: r.lost }; }
-      if (job.n === 40 && job.wins > RAND[id].most) { job.p = null; continue; }
-      if (job.wins >= RAND[id].need && job.n >= 40) { maker = null; job.p.sol = job.sol; return done(job.p); }
-      if (job.n >= RAND[id].tries) { if (job.wins && (!job.spare || job.wins > job.spare.n)) job.spare = { n: job.wins, p: job.p, sol: job.sol }; job.p = null; if (job.made > 24 && job.spare) { maker = null; job.spare.p.sol = job.spare.sol; return done(job.spare.p); } }
-    }
-    const el = $("making"); if (el) el.textContent = `Tested ${job.made} ${job.made === 1 ? "layout" : "layouts"} so far.`;
-    setTimeout(slice, 0);
-  };
-  setTimeout(slice, 30);
-}
-function randomPuzzle(fresh) {
-  const saved = store.json("rpuz"); tac = null; kr = null; scn = null; units = []; clearFx();
-  if (!fresh && goodPuzzle(saved && saved.p) && !(saved.p.kegs && saved.p.kegs.length) && RAND[saved.id]) return beginScn(saved.p, { kind: "random", id: saved.id });
-  go("making"); const id = randId; makePuzzle(id, p => { store.set("rpuz", { id, p }); beginScn(p, { kind: "random", id }); });
-}
 function showSolution() {
   const s = scn.p.sol; if (!s) return; scn.peek = true; s.you.forEach((u, i) => { const r = roster[i]; r.place = { x: u.x, y: u.y }; r.stance = u.stance; r.post = u.post ? { ...u.post } : null; }); scn.shells = s.shells.map(x => ({ ...x, kind: x.kind || "powder", id: uid(), fired: false })); scn.shell = chosen = 0; scn.arm = ""; scn.msg = scn.src.kind === "list" ? "This plan works, but it won't earn stars." : "This plan works."; paused = false; sync();
 }
@@ -1704,11 +1565,11 @@ function drawPlanOver() {
 function retryPuzzle() { clearFx(); units = []; endAt = 0; Object.assign(scn, { lost: 0, stale: false, t: 0, acc: 0, used: { powder: 0, smoke: 0, rally: 0 }, won: false }); resetPlan(); go("setup"); }
 function scnLeft(k) { if (scn.p.watch) return 0; const n = scn.p.ammo[k]; return n == null ? Infinity : n - scn.used[k]; }
 function scnGoals() { const s = scnView(); return [[scn.p.goal, scn.won], ...(scn.p.stars || [["Lose one unit at most", s => s.lost <= 1], ["Lose no one", s => s.lost === 0]]).map(([text, ok]) => [text, scn.won && ok(s)])]; }
-function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); if (scn.src.kind === "random") { store.del("rpuz"); if (!scn.peek) { const w = store.json("rwins") || {}; w[scn.src.id] = (w[scn.src.id] || 0) + 1; store.set("rwins", w); } } } banner = ""; endAt = 0; go("sdone"); }
+function endPuzzle() { scn.won = won; if (won) { const n = scnGoals().filter(g => g[1]).length; if (scn.src.kind === "list" && !scn.peek) award("strat", scn.p.id, n); } banner = ""; endAt = 0; go("sdone"); }
 function puzzleSheet() {
   if (lesson()) return lessonSheet();
   const s = scn.src, next = s.kind === "list" && s.i + 1 < PUZZLES.length, w = scn.won;
-  const main = w && s.kind === "random" ? btn("rnew", "", "Next random puzzle", "primary") : w && next ? btn("puzzle", s.i + 1, "Next: " + PUZZLES[s.i + 1].name, "primary") : w && s.kind === "test" ? btn("eback", "", "Back to editing", "primary") : btn("retry", "", w ? "Play again" : "Retry", "primary");
+  const main = w && next ? btn("puzzle", s.i + 1, "Next: " + PUZZLES[s.i + 1].name, "primary") : w && s.kind === "test" ? btn("eback", "", "Back to editing", "primary") : btn("retry", "", w ? "Play again" : "Retry", "primary");
   const back = s.kind === "test" ? (w ? "" : btn("eback", "", "Back to editing", "quiet")) : btn("menu", "", s.kind === "custom" ? "My levels" : "All puzzles", "quiet");
   return [`<div class="stack"><h2>${w ? "Solved" : "Not this time"}</h2><p>${w ? esc(scn.p.name) + ", " + scn.t.toFixed(1) + " seconds." : scn.p.goal + ". Your line-up is kept, so you can adjust it."}</p></div>${w ? (scn.peek ? `<p>${s.kind === "list" ? "No stars earned because the plan was shown." : "Not counted because the plan was shown."}</p>` : goalList(scnGoals())) : ""}`, main + `<div class="row">${w ? btn("retry", "", "Replay", "quiet") : ""}${back}</div>`];
 }
@@ -1826,11 +1687,6 @@ function blankLevel(type) {
     foe: king ? [["king", 3, 0]] : [], you: king ? { pike: 1, sword: 1, bow: 1, cavalry: 1 } : { pike: 1, sword: 1, bow: 1, hound: 0, cavalry: 0 } };
 }
 const num = (v, a, b) => typeof v === "number" && v >= a && v <= b;
-function goodPuzzle(p) {
-  return !!p && typeof p.name === "string" && Array.isArray(p.you) && p.you.length > 0 && p.you.every(t => YOURS.includes(t)) && Array.isArray(p.foe) && p.foe.length > 0 && p.foe.every(f => FOES.includes(f[0]) && num(f[1], 0, 1) && num(f[2], 0, 1)) && num(p.shells, 0, 9) &&
-    (p.smoke == null || num(p.smoke, 0, 9)) && (p.rally == null || num(p.rally, 0, 9)) &&
-    Array.isArray(p.kegs) && p.kegs.every(k => num(k[0], 0, 1) && num(k[1], 0, 1)) && (!p.wall || goodWall(p.wall));
-}
 function goodWall(w) { return num(w.y, 0, 1) && ["river", "wall"].includes(w.kind) && Array.isArray(w.gaps) && w.gaps.every(x => num(x, 0, 1)); }
 function goodLevel(d) {
   if (!d || d.v !== 1 || !KIND[d.type] || typeof d.id !== "string" || typeof d.name !== "string") return false;
@@ -2256,7 +2112,7 @@ function draw() {
   }
 
   if (state === "edit") drawEditor();
-  else if (state === "menu" || state === "making") {
+  else if (state === "menu") {
     for (const [t, x, y] of [["shot", .3, .07], ["captain", .5, .1], ["shot", .7, .07], ["grunt", .2, .2], ["brute", .4, .21], ["grunt", .6, .2], ["grunt", .8, .2]]) token(x, y, t, "foe");
     for (const [t, x, y] of [["cavalry", .16, .36], ["pike", .33, .34], ["sword", .5, .355], ["pike", .67, .34], ["hound", .84, .36], ["bow", .5, .45]]) token(x, y, t, "you");
   } else if (setup || state === "between") {
